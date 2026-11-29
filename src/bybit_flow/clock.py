@@ -25,6 +25,18 @@ _target = 0.0
 _since = time.monotonic()
 
 
+def definite_skew_ms(started_ms, received_ms, exchange_ms):
+    """The clock difference that cannot be explained by the request's travel time.
+
+    The exchange stamped its reply somewhere between `started_ms` and
+    `received_ms`. The midpoint is the best estimate and half the round trip is
+    its uncertainty, so only the excess beyond that is evidence of a wrong clock.
+    A slow reply on a correct clock therefore gives zero.
+    """
+    round_trip = max(0, received_ms - started_ms)
+    return max(0.0, abs((started_ms + received_ms) / 2 - exchange_ms) - round_trip / 2)
+
+
 def offset_ms():
     """Current correction in milliseconds, part-way to the target while slewing."""
     moved = (time.monotonic() - _since) * 1000 * SLEW_RATE

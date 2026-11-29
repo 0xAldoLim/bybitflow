@@ -1,5 +1,13 @@
 # Release notes
 
+## 2.5.5 — a slow exchange reply is not clock skew
+
+- The scan compared exchange time with the moment the reply arrived, so a reply
+  that took over two seconds was rejected as "clock skew exceeds two seconds"
+  on a correct clock. Two scans failed that way in one afternoon. The check now
+  subtracts the request's travel-time uncertainty and fails only on a clock
+  difference the delay cannot explain.
+
 ## 2.5.4 — stop losing refreshes to a 25 ms lock wait
 
 - The scanner waited 25 ms for the database write lock. The recorder's segment

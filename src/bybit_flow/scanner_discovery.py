@@ -11,6 +11,7 @@ from copy import deepcopy
 from statistics import median
 from typing import Any, Protocol
 
+from .clock import definite_skew_ms
 from .exchanges import VenueAPI
 from .horizons import DURATIONS, PROFILES, assign
 from .ingestion import candle_records, parse_eligible_metadata
@@ -422,7 +423,7 @@ class MarketDiscoveryCoordinator:
                     method="request midpoint minus exchange time; warning only",
                 ),
             )
-            if abs(asof - clock_received) > 2000:
+            if definite_skew_ms(clock_started, clock_received, asof) > 2000:
                 raise ValueError("Local/exchange clock skew exceeds two seconds")
             metadata_cache = getattr(runtime, "instrument_cache", None)
             if metadata_cache and 0 <= asof - metadata_cache[0] < 1_800_000:

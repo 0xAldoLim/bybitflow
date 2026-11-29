@@ -80,3 +80,19 @@ def test_measurements_taken_during_a_correction_are_skipped(monkeypatch):
 def test_a_broken_host_clock_is_not_masked():
     assert clock.discipline(45_000, 100) is False
     assert clock.target_ms() == 0
+
+
+def test_a_slow_reply_on_a_correct_clock_is_not_skew():
+    # Production case: the reply took 4.8 s; the exchange stamped it early in that window.
+    assert clock.definite_skew_ms(0, 4775, 300) == 0
+    assert clock.definite_skew_ms(0, 4775, 4700) == 0
+    assert clock.definite_skew_ms(10_000, 10_300, 10_150) == 0
+
+
+def test_a_wrong_clock_is_still_detected():
+    # Local clock 5 s ahead of the exchange, fast reply.
+    assert clock.definite_skew_ms(105_000, 105_200, 100_100) == 4900
+    # Local clock 5 s behind.
+    assert clock.definite_skew_ms(95_000, 95_200, 100_100) == 4900
+    # 2.5 s ahead with a slow 1 s reply: still 2 s beyond what the delay explains.
+    assert clock.definite_skew_ms(102_500, 103_500, 100_500) == 2000
