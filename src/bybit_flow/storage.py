@@ -16,6 +16,9 @@ import pyarrow.parquet as pq
 RECEIPT_QUANTIZATION_MS = 1
 
 
+RUNTIME_BUSY_TIMEOUT_MS = 150
+
+
 def now_ms():
     """Host clock plus the exchange-steered correction (zero unless the host drifts)."""
     from . import clock
@@ -351,9 +354,12 @@ class Store:
         from .db_runtime import MetadataWriter
 
         if not self._runtime:
-            # Permit a short independent writer commit, with a hard 25ms wait
-            # instead of the default five-second event-loop stall.
-            self.db.execute("PRAGMA busy_timeout=25")
+            # Wait briefly for another writer instead of the default five-second
+            # event-loop stall. Measured on production, the recorder's segment
+            # commit holds the write lock for 33 to 50 ms every 15 seconds; the
+            # earlier 25 ms wait lost a refresh or an evaluation each time the
+            # two coincided.
+            self.db.execute(f"PRAGMA busy_timeout={RUNTIME_BUSY_TIMEOUT_MS}")
             self._runtime = True
             self._metadata = MetadataWriter(self.db, self.db.health)
 

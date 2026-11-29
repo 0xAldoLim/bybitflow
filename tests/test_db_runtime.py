@@ -120,3 +120,36 @@ async def test_supervisor_diagnostics_cannot_kill_recovery_on_sqlite_contention(
     await store.stop_runtime()
     assert store.get("storage_health")["state"] == "STORAGE_BACKPRESSURE"
     store.close()
+
+
+async def test_runtime_waits_long_enough_for_a_recorder_commit(settings):
+    """A 40 ms writer, as measured in production, must not fail a scanner write."""
+    import sqlite3
+    import threading
+    import time
+
+    from bybit_flow.storage import RUNTIME_BUSY_TIMEOUT_MS, Store
+
+    store = Store(settings.data_dir)
+    store.enable_runtime()
+    assert store.db.execute("PRAGMA busy_timeout").fetchone()[0] == RUNTIME_BUSY_TIMEOUT_MS >= 100
+    held, release = threading.Event(), threading.Event()
+
+    def recorder():
+        other = sqlite3.connect(settings.data_dir / "research.sqlite", timeout=5, isolation_level=None)
+        other.execute("BEGIN IMMEDIATE")
+        held.set()
+        time.sleep(0.04)
+        other.execute("COMMIT")
+        other.close()
+        release.set()
+
+    thread = threading.Thread(target=recorder)
+    thread.start()
+    assert held.wait(5)
+    with store.db:
+        store.db.execute("INSERT OR REPLACE INTO kv VALUES('probe','{}')")
+    thread.join()
+    assert release.is_set()
+    await store.stop_runtime()
+    store.close()

@@ -1,5 +1,12 @@
 # Release notes
 
+## 2.5.4 — stop losing refreshes to a 25 ms lock wait
+
+- The scanner waited 25 ms for the database write lock. The recorder's segment
+  commit holds it for 33 to 50 ms every 15 seconds, so each coincidence failed a
+  symbol refresh or an evaluation with "database is locked" (about 35 in four
+  hours at worst). The wait is now 150 ms.
+
 ## 2.5.3 — clock correction no longer overshoots
 
 - The correction introduced in 2.5.1 acted on measurements taken while an
