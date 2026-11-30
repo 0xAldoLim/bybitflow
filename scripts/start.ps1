@@ -11,7 +11,9 @@ if ($InstallLoginTask) {
     $action = New-ScheduledTaskAction -Execute $engine -Argument $arguments -WorkingDirectory (Get-Location).Path
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
-    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 8) -MultipleInstances IgnoreNew -StartWhenAvailable
+    # A laptop often boots on battery. Without these two switches Task Scheduler
+    # holds the task until mains power returns, and the stack stays down meanwhile.
+    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 15) -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     Register-ScheduledTask -TaskName 'BybitFlow-StartExisting' -Action $action -Principal $principal -Trigger $trigger -Settings $settings -Force | Out-Null
     Write-Host 'Registered login startup for the existing installation. No build, deployment or data replacement.'
     exit 0
@@ -28,7 +30,8 @@ function Repair-DockerSockets {
         if (!$stale) { continue }
         $target = '{0}.stale-{1}' -f (Split-Path -Leaf $dir), (Get-Date -Format 'yyyyMMdd-HHmmss')
         Rename-Item -LiteralPath $dir -NewName $target
-        New-Item -ItemType Directory -Path $dir | Out-Null
+        # Docker can recreate the folder between the rename and this line.
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
         Write-Host "Moved stale Docker socket folder aside: $target"
         $moved++
     }

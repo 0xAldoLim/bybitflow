@@ -159,3 +159,36 @@ def test_defaults():
 
     cfg = Settings(_env_file=None)
     assert cfg.daily_status is True and cfg.alert_mention == "" and cfg.daily_status_hour_utc == 0
+
+
+def test_status_reports_the_longest_stretch_without_market_data(settings):
+    cfg = configured(settings)
+    store = Store(settings.data_dir)
+    now = 60 * DAY
+    hour = 3_600_000
+    # Recording every 15 minutes, except a 10.5 hour hole ending 2 hours ago.
+    stamps = [now - 24 * hour + i * 900_000 for i in range(47)]  # Up to 12.5 h ago.
+    stamps += [now - 2 * hour + i * 900_000 for i in range(8)]
+    with store.db:
+        for i, at in enumerate(stamps):
+            store.db.execute("INSERT INTO segments VALUES(?,?,?)", (f"s{i}", at, "{}"))
+    start, end = daily_status.longest_gap(store, now - DAY, now)
+    assert (end - start) / hour == 10.5 and (now - end) / hour == 2
+    report = summary(store, cfg, now)
+    assert report["gap_hours"] == 10.5 and report["gap_ended_hours_ago"] == 2.0
+    text = embed(report)["embeds"][0]["description"]
+    assert "Not running for 10.5h of the last 24h" in text and "ended 2.0h ago" in text
+
+
+def test_status_is_quiet_about_gaps_when_recording_was_continuous(settings):
+    cfg = configured(settings)
+    store = Store(settings.data_dir)
+    now = 70 * DAY
+    with store.db:
+        for i in range(24 * 12 + 1):
+            store.db.execute("INSERT INTO segments VALUES(?,?,?)", (f"s{i}", now - DAY + i * 300_000, "{}"))
+    report = summary(store, cfg, now)
+    assert report["gap_hours"] <= 0.1
+    assert "Not running" not in embed(report)["embeds"][0]["description"]
+    # A system that only just stopped recording shows the hole up to now.
+    assert daily_status.longest_gap(store, now - DAY, now + 3 * 3_600_000)[1] == now + 3 * 3_600_000

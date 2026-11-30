@@ -1,5 +1,18 @@
 # Release notes
 
+## 2.5.6 — start on battery, and say when the system was down
+
+Found by audit after a 10.5 hour gap: the laptop had been shut down overnight,
+and after boot the stack waited ten more minutes for mains power.
+
+- The login task now starts on battery and keeps running on battery. Task
+  Scheduler's default held it until the charger was connected. Re-run
+  `scripts/start.ps1 -InstallLoginTask` to apply it to an existing install.
+- `scripts/start.ps1` no longer fails when Docker recreates a socket folder
+  between the rename and the recreate.
+- The daily status message reports the longest stretch in the last 24 hours
+  with no recorded market data, so downtime is stated instead of inferred.
+
 ## 2.5.5 — a slow exchange reply is not clock skew
 
 - The scan compared exchange time with the moment the reply arrived, so a reply

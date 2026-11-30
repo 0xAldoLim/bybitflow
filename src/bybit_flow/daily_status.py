@@ -45,6 +45,24 @@ def mention(setting):
     return None, {"parse": []}
 
 
+def longest_gap(store, since, now):
+    """Longest stretch in the window with no recorded market data, as (start_ms, end_ms).
+
+    The recorder writes a segment every few seconds while the system runs, so a
+    long hole means the host was off, asleep or the stack was down.
+    """
+    previous, best = since, (since, since)
+    for (at_ms,) in store.db.execute(
+        "SELECT at_ms FROM segments WHERE at_ms>? AND at_ms<=? ORDER BY at_ms", (since, now)
+    ):
+        if at_ms - previous > best[1] - best[0]:
+            best = (previous, at_ms)
+        previous = at_ms
+    if now - previous > best[1] - best[0]:
+        best = (previous, now)
+    return best
+
+
 def summary(store, settings, now):
     since = now - DAY
     db = store.db
@@ -57,6 +75,7 @@ def summary(store, settings, now):
     scanner, recorder = store.get("scanner", {}), store.get("recorder_health", {})
     storage = store.get("storage_status", {})
     started = store.get("scanner_process_start", {}).get("at_ms")
+    gap_start, gap_end = longest_gap(store, since, now)
     return dict(
         at_ms=now,
         candidates=one("SELECT count(*) FROM signals WHERE created_ms>?", since),
@@ -77,6 +96,8 @@ def summary(store, settings, now):
         storage_percent=storage.get("usage_percent"),
         running_hours=round((now - started) / 3_600_000, 1) if started else None,
         minimum_grade=settings.min_alert_tier,
+        gap_hours=round((gap_end - gap_start) / 3_600_000, 1),
+        gap_ended_hours_ago=round((now - gap_end) / 3_600_000, 1),
         clock_correction_ms=(store.get("clock_discipline", {}) or {}).get("target_offset_ms", 0),
     )
 
@@ -97,6 +118,12 @@ def embed(s):
         )
         + (f" · running {s['running_hours']}h" if s["running_hours"] is not None else ""),
     ]
+    if (s.get("gap_hours") or 0) >= 0.5:
+        lines.append(
+            f"⚠ Not running for {s['gap_hours']}h of the last 24h "
+            f"(that stretch ended {s['gap_ended_hours_ago']}h ago): no scanning and no alerts then. "
+            "The PC was off or asleep, or Docker was not running."
+        )
     if abs(s.get("clock_correction_ms") or 0) >= 500:
         lines.append(
             f"Host clock is off by {abs(s['clock_correction_ms']) / 1000:.1f}s; the app is correcting for it. "
