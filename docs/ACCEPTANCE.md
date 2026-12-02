@@ -8,7 +8,8 @@ states on every alert what its rule has demonstrated.
 ## Current answer (2026-11-27, after two rounds)
 
 **No rule is proven profitable.** 92,174 replayed setups, 12 liquid perpetuals,
-58 rules tried: 50 rejected, 8 with too few setups to judge. A 59th rule,
+58 rules tried: 50 rejected, 8 with too few setups to judge. Twenty-six
+further rules from Insilico's method were all rejected. A 59th rule,
 declared later and tested on fresh symbols, was also rejected. A replication of
 the one lead on 48 further symbols (22,068 setups) and a test on 40 mid-cap
 symbols (51,919 setups) also accepted nothing.
@@ -176,6 +177,53 @@ does. From release 2.4.2 it is no longer delivered to Discord.
 
 ```
 bybit-flow acceptance replicate --horizons CORE_INTRADAY --families trend_pullback --extra-rules 1 --candles analysis/backtest/candles-replication
+```
+
+## Insilico's method: 26 rules, none accepted
+
+Declared before it was run (commits `dd02c4d`, `13abf8c`), from a reading of his
+teaching material ([method notes](research/INSILICO_METHOD.md)). Thresholds are
+a translation of mechanisms he describes; he publishes none. Data: three years
+of official one-minute candles for the 12 large caps, 90,730 setups, with real
+aggressor delta per minute. The significance bar rose to 3.24 for 85 rules.
+
+| Rule | Setups | +1R first | Gross per trade | Cost per trade | Net |
+|---|---:|---:|---:|---:|---:|
+| Knife-catch a flush down (long) | 17,638 | 48.1% | −0.03R | 0.34R | −0.37R |
+| Knife-catch a squeeze up (short) | 14,746 | 49.5% | −0.02R | 0.37R | −0.39R |
+| Same, read on BTC, traded on the highest-beta symbol (long) | 2,077 | 48.7% | −0.02R | 0.32R | −0.34R |
+| Same (short) | 1,870 | 52.2% | +0.05R | 0.37R | −0.32R |
+| Absorbed selling (long) | 9,142 | 48.8% | −0.02R | 0.36R | −0.38R |
+| Absorbed buying (short) | 6,283 | 51.6% | +0.02R | 0.42R | −0.39R |
+| Breakout retest, small target (long / short) | 9,751 | 50.1% / 50.9% | +0.00R / +0.02R | 0.17R | −0.15R |
+| Single-print fill | 1,038 | 50.6% | −0.01R | 0.10R | −0.10R |
+| Weekend reversion | 1,516 | 49.1% | −0.05R | 0.09R | −0.14R |
+| Kill-zone persistence: Asia / London / New York | 26,669 | 50.1% / 51.7% / 51.8% | +0.00R / +0.02R / +0.02R | 0.16R | −0.14R |
+
+What this establishes:
+
+- **No rule has a gross edge beyond 0.05R per trade**, before any cost. The
+  largest break-even round-trip cost among them is 2.4 bps. Retail market
+  orders cost 15 bps here and resting orders on both sides 4 bps.
+- **Tight stops make cost the whole story.** His style is a scalp: the knife and
+  absorption stops are 40 to 55 bps, so the round trip is a third of the risk.
+  A rule would need a 59% hit rate at 1:1 just to cover it.
+- **Knife-catching as translated is wrong-sided.** After a flush and a
+  low-volume reversal candle, price more often continued (48.1% for the fade,
+  z −4.4 in the test period). One-minute candles cannot see the liquidation
+  feed or the emptied order book he reads, so this rejects the candle proxy,
+  not the trade he describes.
+- **Session opens carry a small real persistence.** London and New York moves
+  continued 51.7% and 51.8% of the time on 17,160 setups. Too small to trade.
+
+What it does not establish: he says the tools are not the strategy and the edge
+is discretion on anomalies, at levels, with the tape. None of that is in a
+candle file. The untested parts (trade-size clustering, absorption at a level,
+range bars, high-resolution open interest) need recorded ticks.
+
+```
+python analysis/insilico/download_m1.py
+python analysis/insilico/rules.py
 ```
 
 ## What ACCEPTED means

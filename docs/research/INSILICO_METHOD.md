@@ -1,0 +1,142 @@
+# Insilico's method, and how BybitFlow compares
+
+Read on 2026-12-02 from three places:
+
+- his Telegram channel `t.me/insilicobunker`, all 196 posts (March 2021 to
+  October 2025), which he repeatedly calls the place to "read from the start";
+- his four Medium articles as "Viscosity Solutions";
+- his X account `@insiliconot` (protected; read while signed in by the owner):
+  the pinned thread and his posts on volume profile, absorption, trade size,
+  breakouts and knife-catching.
+
+His X account has about 135,700 posts, almost all banter and commentary. This is
+a reading of the teaching material and topic searches, not of every post. The
+reference library he links (Dalton, MarketDelta, the microstructure texts) is
+the same archive already indexed in `docs/v2/INSILICO_RESEARCH_LEDGER.md`.
+
+Everything below is paraphrase. He publishes no signals and no thresholds, and
+says so: the channel is for learning to read tape and volume charts.
+
+## What he actually teaches
+
+### 1. Volume at price is the map
+- Volume clusters and has long memory. High-volume pockets are where price
+  sticks; thin stretches are where it travels fast and later returns.
+- "See gap, fill gap": single prints (a stretch crossed once, in a hurry) get
+  revisited. Session single prints are more reliable than daily ones.
+- A consolidation's point of control produces a mechanical reaction when price
+  comes back to it.
+- Time profile and volume profile normally agree. When they disagree (a lot of
+  time and little volume, or the reverse), something is off and worth attention.
+- Where volume and time sink matters: heavy at the highs means supply being
+  worked; heavy at the lows the opposite.
+
+### 2. Read flow for anomalies, not for every number
+His four-way vocabulary, which he reposted over several years:
+
+| Term | What the tape shows |
+|---|---|
+| Conviction | Frequent large market orders, mostly one side |
+| Momentum | Market orders consistently overwhelming limit orders |
+| Absorption | Frequent large market orders failing to overwhelm limit orders |
+| Exhaustion | Market orders getting smaller and rarer as price moves |
+
+- Absorption on the tape is large market orders sinking into limits, then price
+  rotating the other way.
+- Trapped traders: buyers at the top and sellers at the bottom, mostly stops.
+- "Mousetrap": at a public support or resistance level or a profile level, watch
+  for absorption and a delta shift, and enter at market the moment the other
+  side is visibly trapped.
+- You do not fade momentum until it is fadable, meaning it has exhausted into
+  absorption or into itself. Wait for the reversal; do not predict it.
+- Several reversal signals in a row that all fail is itself a signal: price is
+  being absorbed and the original direction continues.
+- Trade size groups traders by behaviour. "Salad gives place, trade size gives
+  timing."
+- Reading open interest at 15-minute or hourly resolution he calls a cardinal
+  error; it only means something at high resolution, next to the tape.
+
+### 3. Time is noise
+- His preferred charts are range or rotation bars: a new bar forms after a fixed
+  distance, volume or delta, not after a fixed time. He calls this the real
+  noise filter and the real edge, and says most crypto traders have never used
+  it.
+- He trades intraday rotations on Bitcoin and explicitly does not trade
+  altcoins on their own charts.
+
+### 4. The highest-value trade, in his words
+From the "expected value" article, which is his clearest statement of a
+strategy:
+
+1. **Scalp.** High frequency gives tighter risk and better timing than swing or
+   trend following.
+2. **Be contrarian.** The bounce after a selloff carries more expected value
+   than joining a trend.
+3. **Chart Bitcoin, execute on the highest-beta altcoin.** Altcoins are leverage
+   on Bitcoin's direction and their own charts are noise.
+
+The bounce is found by "knife catching", which he describes as mechanical:
+high volume and a liquidation cascade, then a relatively large candle against
+the move on low volume. That candle means the order book has emptied and the
+cascade is over. Take the round quickly, unless the cascade was enormous. He
+says one-minute candles and volume are enough to see it.
+
+### 5. Breakouts and levels
+- No breakout without volume. Strong levels need volume to break.
+- Breakout trading is the riskiest style. If you do it, wait for the retest,
+  which "always happens": break, then a retest that fills the gaps the fast move
+  left. Absorption at the break point on the retest means continuation.
+- The first reaction at a prior range boundary is close to mechanical. Resting
+  an order there and taking one average candle is a small, repeatable trade,
+  and works best on range bars and profile levels.
+- An impulse is the transition from one range to the next.
+- Do not long resistance or sell support.
+
+### 6. Sessions and calendar
+- "Kill zones" (Asia, London and New York opens) are liquidity events. Trends
+  that come out of one often persist until the next. Avoid opening a position
+  just before one.
+- Weekend moves tend to return toward the Friday reference early in the week.
+
+### 7. People
+- Counter-trading the crowd's mood is, for him, a core intraday edge:
+  celebration after a move and despair after a drop both mark overextension.
+- Tools are not strategies. They shorten analysis; discretion and risk control
+  do the trading.
+
+## How BybitFlow compares
+
+| His method | BybitFlow today |
+|---|---|
+| Bitcoin is the chart; altcoins are the vehicle | Scans each of 150+ symbols on its own structure |
+| Scalps, minutes to an hour | Holds 1 to 48 hours, targets around 3R |
+| Contrarian bounce after a flush is the main trade | Four structure families; no flush or cascade trigger |
+| Range or rotation bars | 4h, 1h and 15m time candles throughout |
+| Absorption (flow fails to move price) is the entry tell | Rewards flow *with* the trade, which measured as a negative |
+| Wait for the retest after a break; take a small target | Breakout retest exists, with a 3R target |
+| Volume profile gaps and single prints as targets | Profile used for location score; no gap-fill logic |
+| Anomalies only | Scores every candidate on eleven components |
+| No signals; discretion is the edge | Fully mechanical alerts |
+
+The earlier audits measured the consequences of that gap without naming it: the
+flow reading BybitFlow rewards leans the wrong way, and the one that matches his
+definition of absorption leans the right way
+(`docs/audits/2026-11-28-recorded-readings.md`).
+
+## What can and cannot be tested
+
+Tested from three years of one-minute candles with real aggressor delta, as
+rules declared in `analysis/insilico/rules.py` before any result was computed:
+knife-catching (on the symbol and on the highest-beta symbol from a Bitcoin
+signal), absorption, the two-touch retest with a small target, single-print
+fill, weekend reversion and kill-zone persistence. Results are in
+`docs/ACCEPTANCE.md`.
+
+Not testable from public history, and so not tested: volume-at-price finer than
+a minute, trade-size clustering, order-book absorption at a specific level,
+high-resolution open interest, true range bars, and crowd sentiment. These need
+recorded ticks, which BybitFlow's recorder collects going forward.
+
+One caution that is his own: he says the tools are not the strategy and that
+the edge is discretion applied to anomalies. A mechanical translation can only
+test the part of his method that can be written down.

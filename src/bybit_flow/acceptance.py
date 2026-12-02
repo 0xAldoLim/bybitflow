@@ -837,14 +837,15 @@ def rule_evidence(signal, report=None):
     )
 
 
-def forward_hypotheses(signal):
+def forward_hypotheses(signal, at_ms=None):
     """Pre-registered tags, recorded on each alert and never used to decide delivery.
 
     The recorded-readings study (docs/audits/2026-11-28-recorded-readings.md)
     found no reading that passed, and three with a consistent lean. They are
     fixed here so that live alerts can confirm or refute them over time:
     defended absorption on the trade's side, aggressive flow that is not already
-    running with the trade, and a higher-timeframe slope with the trade.
+    running with the trade, a higher-timeframe slope with the trade, and whether
+    the alert went out more than an hour before a session-open kill zone.
     Unknown inputs give no tag.
     """
     e = signal.evidence
@@ -858,7 +859,22 @@ def forward_hypotheses(signal):
             tags["flow_not_chasing"] = sign * flow["delta_pct"] <= 0
     if isinstance(context.get("slope"), (int, float)):
         tags["higher_timeframe_with_trade"] = sign * context["slope"] > 0
+    if at_ms is not None:
+        tags["clear_of_kill_zone"] = minutes_to_kill_zone(at_ms) > 60
     return tags
+
+
+KILL_ZONE_STARTS = (0, 7 * 60, 13 * 60 + 30)  # Asia, London, New York opens, minutes UTC.
+
+
+def minutes_to_kill_zone(at_ms):
+    """Minutes until the next session-open liquidity event.
+
+    From the Insilico material (docs/research/INSILICO_METHOD.md): avoid opening a
+    position just before one, because the event often resets direction.
+    """
+    minute = (at_ms // 60_000) % 1440
+    return min((start - minute) % 1440 for start in KILL_ZONE_STARTS)
 
 
 def outcome_grade(signal, model=None):

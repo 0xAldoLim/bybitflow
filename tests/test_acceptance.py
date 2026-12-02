@@ -303,3 +303,19 @@ def test_forward_hypotheses_are_direction_aware_and_skip_unknowns(signal):
     )
     signal.evidence["flow"]["available"] = False
     assert forward_hypotheses(signal) == dict(higher_timeframe_with_trade=True)
+
+
+def test_kill_zone_tag_marks_alerts_sent_shortly_before_a_session_open(signal):
+    from bybit_flow.acceptance import forward_hypotheses, minutes_to_kill_zone
+
+    day = 86_400_000
+    at = lambda hour, minute=0: 20_000 * day + (hour * 60 + minute) * 60_000  # noqa: E731
+    assert minutes_to_kill_zone(at(6, 30)) == 30  # London opens at 07:00 UTC.
+    assert minutes_to_kill_zone(at(13, 0)) == 30  # New York at 13:30.
+    assert minutes_to_kill_zone(at(23, 15)) == 45  # Asia at 00:00, across midnight.
+    assert minutes_to_kill_zone(at(9, 0)) == 270
+    assert minutes_to_kill_zone(at(7, 0)) == 0
+    signal.evidence = {}
+    assert forward_hypotheses(signal) == {}  # No time given, no tag.
+    assert forward_hypotheses(signal, at(6, 30)) == {"clear_of_kill_zone": False}
+    assert forward_hypotheses(signal, at(9, 0)) == {"clear_of_kill_zone": True}

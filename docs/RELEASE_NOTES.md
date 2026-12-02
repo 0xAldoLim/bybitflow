@@ -1,5 +1,17 @@
 # Release notes
 
+## 2.5.7 — Insilico's method read, declared and tested
+
+- [Insilico's method](research/INSILICO_METHOD.md): a paraphrased reading of his
+  Telegram channel, Medium articles and X posts, and where BybitFlow differs.
+- Twenty-six rules translated from it were declared, then tested on three years
+  of one-minute candles with real aggressor delta (90,730 setups). None is
+  ACCEPTED. Gross edges are within 0.05R of zero; the tight stops his style uses
+  make the round-trip cost a third of the risk. See [acceptance](ACCEPTANCE.md).
+- A fourth pre-registered tag, `clear_of_kill_zone`, is recorded on each alert:
+  whether it went out more than an hour before a session open. It never affects
+  delivery.
+
 ## 2.5.6 — start on battery, and say when the system was down
 
 Found by audit after a 10.5 hour gap: the laptop had been shut down overnight,

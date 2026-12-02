@@ -438,7 +438,7 @@ class Notifier:
         if "rule_evidence" not in signal.evidence:
             signal.evidence["rule_evidence"] = rule_evidence(signal)
             signal.evidence["outcome_grade"] = outcome_grade(signal)
-            signal.evidence["forward_hypotheses"] = forward_hypotheses(signal)
+            signal.evidence["forward_hypotheses"] = forward_hypotheses(signal, now_ms())
         return signal.evidence["rule_evidence"]
 
     @staticmethod
