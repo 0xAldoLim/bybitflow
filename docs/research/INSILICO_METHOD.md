@@ -132,10 +132,14 @@ signal), absorption, the two-touch retest with a small target, single-print
 fill, weekend reversion and kill-zone persistence. Results are in
 `docs/ACCEPTANCE.md`.
 
-Not testable from public history, and so not tested: volume-at-price finer than
-a minute, trade-size clustering, order-book absorption at a specific level,
-high-resolution open interest, true range bars, and crowd sentiment. These need
-recorded ticks, which BybitFlow's recorder collects going forward.
+Not testable from public history: trade-size clustering, absorption at a level,
+order-book absorption, range bars, the liquidation feed and high-resolution
+open interest. These were declared on BybitFlow's own recorded ticks in
+`analysis/insilico/tick_rules.py` and run on the 312 symbol-hours available.
+The three with enough setups are flat; the rest wait for the tick digest to
+accumulate. Results and the fixed re-run point are in `docs/ACCEPTANCE.md`.
+
+Still untested: crowd sentiment.
 
 One caution that is his own: he says the tools are not the strategy and that
 the edge is discretion applied to anomalies. A mechanical translation can only

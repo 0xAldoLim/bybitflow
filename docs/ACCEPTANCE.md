@@ -9,7 +9,8 @@ states on every alert what its rule has demonstrated.
 
 **No rule is proven profitable.** 92,174 replayed setups, 12 liquid perpetuals,
 58 rules tried: 50 rejected, 8 with too few setups to judge. Twenty-six
-further rules from Insilico's method were all rejected. A 59th rule,
+further rules from Insilico's method were all rejected, and twenty more on
+recorded ticks: six rejected, fourteen with too few setups. A 59th rule,
 declared later and tested on fresh symbols, was also rejected. A replication of
 the one lead on 48 further symbols (22,068 setups) and a test on 40 mid-cap
 symbols (51,919 setups) also accepted nothing.
@@ -224,6 +225,57 @@ range bars, high-resolution open interest) need recorded ticks.
 ```
 python analysis/insilico/download_m1.py
 python analysis/insilico/rules.py
+```
+
+## Insilico's method on recorded ticks: 10 more rules, none accepted
+
+The ideas candles cannot express were declared on the recorder's own ticks
+(commit `aa075e4`, before any outcome was computed): trade-size conviction and
+absorption, absorption at a level, order-book absorption, range bars, the
+liquidation feed, and open interest read every 76 seconds. Twenty rules with
+mirrors; the bar rose to 3.30 for 105 rules.
+
+The sample is small. The recorder keeps raw ticks for about a day and a half of
+market time, so this run had 312 symbol-hours of continuous recording across
+three calendar days and 33 symbols: 1,522 setups.
+
+| Rule | Setups | +1R first | Gross per trade | Cost per trade | Verdict |
+|---|---:|---:|---:|---:|---|
+| Large trades one-sided, price follows (join) | 390 | 49.7% | +0.01R | 0.42R | REJECTED |
+| Large trades one-sided, price refuses (fade) | 437 | 50.9% | −0.00R | 0.40R | REJECTED |
+| Order book refilled against aggressive flow | 534 | 47.5% | −0.03R | 0.26R | REJECTED |
+| Range bars: three with rising volume (join) | 48 | 61.0% | +0.16R | 0.35R | Too few |
+| Liquidation knife-catch | 35 | 51.6% | +0.05R | 0.51R | Too few |
+| Move with open interest rising (join) | 22 | 54.5% | +0.32R | 0.41R | Too few |
+| Absorption at a two-hour level | 22 | 36.4% | −0.27R | 0.71R | Too few |
+| Range bar closed against its own delta | 21 | 40.0% | −0.23R | 0.37R | Too few |
+| Move with open interest falling (fade) | 9 | 33.3% | −0.33R | 0.39R | Too few |
+| Range bars: four with falling volume (fade) | 4 | 50.0% | +0.00R | 0.38R | Too few |
+
+What this establishes:
+
+- **The three rules with enough setups are flat before costs.** Large-trade
+  conviction, large-trade absorption and order-book absorption land within
+  0.03R of zero on 390 to 534 setups each. These are the core of his tape
+  vocabulary, and as mechanical triggers they carry no direction.
+- **Cost is again a third to a half of the risk**, because stops are 30 to 60
+  bps.
+- **The other seven are not evidence either way.** A 61% hit rate on 48 setups
+  from three days is inside what chance produces; so is 36% on 22.
+
+The digest (`analysis/insilico/tick_digest.py`) now keeps a compact copy of the
+ticks that outlives the recorder's pruning. The stopping rule is fixed here so
+the accumulating sample is not peeked at: `tick_rules.py` is re-run once,
+unchanged, when the digest holds at least 3,000 symbol-hours across at least 20
+calendar days. That run is the verdict on the seven.
+
+One measured limit of the recording itself: Bybit's tick stream follows a
+rotating set of symbols and the recorder sheds events under load, so Bybit
+trades have a hole of two to eleven minutes about once an hour. Binance's are
+nearly continuous, so Binance trades are the price path for these rules.
+
+```
+python analysis/insilico/tick_rules.py
 ```
 
 ## What ACCEPTED means
