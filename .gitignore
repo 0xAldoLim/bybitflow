@@ -16,3 +16,4 @@ analysis/audit/*.jsonl
 analysis/audit/*.err
 analysis/audit/*.txt
 analysis/audit/*.log
+analysis/insilico/*.json
