@@ -120,3 +120,52 @@ def test_integrity_failure_without_audit_still_blocks_cleanup(settings):
     )
     result = reconcile_failed_cleanup(store, fresh=True)
     assert result["state"] == "AUDIT_UNAVAILABLE" and storage_blocked(result)
+
+
+def _bybit_streams(settings, required):
+    from types import SimpleNamespace
+
+    from bybit_flow.orderflow import Book, Tape
+    from bybit_flow.streams import Streams
+
+    recorder = SimpleNamespace(required=required, healthy=True, offer=lambda *a, **k: False)
+    streams = Streams(settings, SimpleNamespace(put=lambda *a, **k: None), recorder)
+    streams.selected = ("BTCUSDT",)
+    streams.books["BTCUSDT"], streams.tapes["BTCUSDT"] = Book(), Tape()
+    return streams
+
+
+def _book(kind, update, bid_size):
+    data = {"s": "BTCUSDT", "b": [["100", bid_size]], "a": [["101", "1"]], "u": update, "seq": update}
+    return {"topic": "orderbook.50.BTCUSDT", "type": kind, "ts": update, "cts": update, "data": data}
+
+
+def test_shed_bybit_event_does_not_reset_the_live_book_or_tape(best_effort):
+    streams = _bybit_streams(best_effort, required=False)
+    streams.process(_book("snapshot", 5, "1"), 1000)
+    trade = {"T": 6, "i": "a", "S": "Buy", "p": "100.5", "v": "1"}
+    streams.process({"topic": "publicTrade.BTCUSDT", "ts": 6, "data": [trade]}, 1001)
+    streams.process(_book("delta", 7, "2"), 1002)  # Used to raise BookGap and reconnect every symbol.
+    assert streams.books["BTCUSDT"].valid and streams.books["BTCUSDT"].update == 7
+    assert len(streams.tapes["BTCUSDT"].trades) == 1
+
+
+def test_required_recorder_still_resets_bybit_state_when_it_sheds(best_effort):
+    streams = _bybit_streams(best_effort, required=True)
+    streams.process(_book("snapshot", 5, "1"), 1000)
+    assert streams.books["BTCUSDT"].valid is False
+
+
+def test_peer_keeps_symbols_it_already_follows_when_the_scope_grows():
+    from bybit_flow.cross_venue import peer_selection
+
+    core = ["BNBUSDT", "BTCUSDT", "ETHUSDT", "HYPEUSDT", "SOLUSDT", "TRXUSDT", "XRPUSDT", "ZECUSDT"]
+    everything = set(core) | {"AAVEUSDT", "ACEUSDT", "NEWUSDT"}
+    # Two alphabetically earlier symbols enter the primary selection: nobody is pushed out.
+    assert peer_selection([], sorted(core + ["AAVEUSDT", "ACEUSDT"]), core, everything) == core
+    # A pending setup always gets a slot, at the expense of the last symbol followed.
+    chosen = peer_selection(["NEWUSDT"], sorted(core), core, everything)
+    assert chosen[0] == "NEWUSDT" and len(chosen) == 8 and "BTCUSDT" in chosen
+    # A symbol that left the scope is released, and one the venue does not list is skipped.
+    assert "ZECUSDT" not in peer_selection([], sorted(core[:-1] + ["AAVEUSDT"]), core, everything)
+    assert peer_selection(["GONEUSDT"], ["BTCUSDT"], [], everything) == ["BTCUSDT"]

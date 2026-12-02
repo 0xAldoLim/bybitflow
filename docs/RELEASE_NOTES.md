@@ -1,5 +1,17 @@
 # Release notes
 
+## 2.5.8 — Bybit tick stream no longer drops out about once an hour
+
+- With best-effort recording, a single event the recorder shed under load reset
+  the live Bybit book and tape. The next book update then failed its continuity
+  check and the whole Bybit connection, every symbol, was torn down and rebuilt.
+  A shed event is now only a recorded coverage gap; the required-recording mode
+  keeps the old fail-closed behavior.
+- The Bybit peer keeps following the symbols it already follows while they stay
+  in scope, instead of cutting an alphabetical list at eight. A new symbol
+  entering the scope no longer pushes BTC or another one out for minutes.
+- `stream_reconnect` log lines carry the reason.
+
 ## 2.5.7 — Insilico's method read, declared and tested
 
 - [Insilico's method](research/INSILICO_METHOD.md): a paraphrased reading of his

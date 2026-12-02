@@ -9,6 +9,7 @@ from decimal import Decimal
 import websockets
 
 from .models import Trade, trade_decimal
+from .observability import safe_detail
 from .orderflow import LIQUIDITY_FRAME_LIMIT, Book, Tape
 from .storage import now_ms
 
@@ -106,7 +107,11 @@ class Streams:
         symbol = topic.split(".")[-1]
         if symbol not in self.books:
             return
-        if self.recorder.offer("ws/" + topic, symbol, msg["ts"], msg, receipt) is False:
+        recorded = self.recorder.offer("ws/" + topic, symbol, msg["ts"], msg, receipt)
+        if recorded is False and getattr(self.recorder, "required", True):
+            # A required recorder that shed this event leaves the book and tape unproven.
+            # A best-effort recorder already counted the coverage gap; the live book and
+            # tape keep going, or one shed delta would force a reconnect of every symbol.
             self.books[symbol].reset()
             self.tapes[symbol].reset(receipt)
             return
@@ -218,7 +223,9 @@ class Streams:
                 metrics = getattr(getattr(self.store, "db", None), "health", None)
                 if metrics:
                     metrics.increment("websocket_reconnect_count")
-                log.warning("stream_reconnect", extra={"error_type": type(exc).__name__})
+                log.warning(
+                    "stream_reconnect", extra={"error_type": type(exc).__name__, "detail": safe_detail(exc)}
+                )
                 await asyncio.sleep(delay + random.random())
                 delay = min(60, delay * 2)
             finally:

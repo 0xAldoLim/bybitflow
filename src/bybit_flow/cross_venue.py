@@ -250,6 +250,19 @@ def observed_flow(recent, tick, atr, book_features, now, start, end):
     return flow
 
 
+def peer_selection(pending, primary, current, available, limit=8):
+    """Symbols a peer venue follows: pending setups, then what it already follows, then the rest.
+
+    The scope is unchanged (pending setups plus the primary venue's selection). Keeping
+    symbols the peer already follows ahead of newcomers stops an unrelated symbol entering
+    the scope from pushing one out, which cut a hole in its tape and book each time.
+    """
+    scope = list(dict.fromkeys(list(pending) + list(primary)))
+    kept = [s for s in current if s in scope]
+    ordered = dict.fromkeys(list(pending) + kept + scope)
+    return [s for s in ordered if s in available][:limit]
+
+
 class CrossVenue:
     def __init__(self, scanner):
         self.scanner, self.peers, self.jobs = scanner, {}, {}
@@ -345,8 +358,12 @@ class CrossVenue:
                 try:
                     rows = await api.instruments()
                     available = {r["symbol"] for r in rows if api.parse(r, now_ms())}
-                    scoped_symbols = self.scanner.pending_symbols() + list(self.scanner.streams.selected)
-                    selected = [s for s in dict.fromkeys(scoped_symbols) if s in available][:8]
+                    selected = peer_selection(
+                        self.scanner.pending_symbols(),
+                        self.scanner.streams.selected,
+                        streams.selected,
+                        available,
+                    )
                     streams.required_symbols = self.required(name)
                     await streams.select(selected)
                     await self.refresh_active_context(name, api, rows)
