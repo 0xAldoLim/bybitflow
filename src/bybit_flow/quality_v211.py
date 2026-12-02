@@ -12,11 +12,31 @@ POLICY = "trade-validity-v21.1"
 ENTRY_SCHEMA = "entry-quality-v2"
 
 
+_QUALIFICATION = {}
+
+
 def trend_qualification(bars, asof):
-    """Existing classifier, last 20 causal prefixes; once per generation call."""
+    """Existing classifier, last 20 causal prefixes; once per generation call.
+
+    The answer depends only on the closed bars, which change when a context bar closes,
+    but the scanner asks every refresh for every symbol and horizon. It is remembered per
+    exact bar sequence: recomputing it was three quarters of candidate generation.
+    """
     from .features import candle_features
 
     closed = [b for b in bars if b.end <= asof]
+    key = tuple((b.start, b.interval, b.open, b.high, b.low, b.close, b.volume, b.turnover) for b in closed)
+    known = _QUALIFICATION.get(key)
+    if known is not None:
+        return dict(known)
+    result = _trend_qualification(closed, candle_features)
+    if len(_QUALIFICATION) >= 256:
+        _QUALIFICATION.clear()
+    _QUALIFICATION[key] = dict(result)
+    return result
+
+
+def _trend_qualification(closed, candle_features):
     regimes = []
     for end in range(max(60, len(closed) - 19), len(closed) + 1):
         regimes.append((closed[end - 1].end, candle_features(closed[:end], closed[end - 1].end)["regime"]))

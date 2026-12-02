@@ -122,33 +122,59 @@ def range_bar_sides(execution_bars):
     return out
 
 
-def tape_sides(trades, now, coverage_start):
+STATS_TTL_MS = 300_000
+
+
+def hour_stats(trades, now):
+    """(large-trade threshold, average one-minute range) from the hour before the last minute."""
+    notionals, minutes = [], {}
+    for t in reversed(trades):
+        if t.event_ms < now - 3_660_000:
+            break
+        if t.event_ms >= now - 60_000:
+            continue
+        price = float(t.price)
+        notionals.append(price * float(t.size))
+        low, high = minutes.get(t.event_ms // 60_000, (price, price))
+        minutes[t.event_ms // 60_000] = (min(low, price), max(high, price))
+    if len(notionals) < 500 or len(minutes) < 30:
+        return None
+    notionals.sort()
+    return notionals[int(0.99 * (len(notionals) - 1))], mean(high - low for low, high in minutes.values())
+
+
+def tape_sides(trades, now, coverage_start, memo=None):
     """ "Trade size gives timing": the large trades of the last 60 seconds.
 
     A large trade is at or above the 99th percentile of this tape's notional over the hour
     before. At least 8 of them with 80% of their notional on one side is one-sided flow.
     If price moved at least one average one-minute range with it, that is conviction; if it
     moved no more than a quarter of one, the flow was absorbed and the trade is against it.
+
+    Reading an hour of tape is the expensive part, so with a `memo` dict the hour's two
+    numbers are reused for five minutes and only the last minute is read each time.
     """
     if not coverage_start or coverage_start > now - 3_600_000:
         return {}
-    window, hour = [], []
+    window = []
     for t in reversed(trades):
-        if t.event_ms < now - 3_660_000:
+        if t.event_ms < now - 60_000:
             break
-        (window if t.event_ms >= now - 60_000 else hour).append(t)
-    if len(hour) < 500 or len(window) < 8:
+        window.append(t)
+    if len(window) < 8:
         return {}
-    notionals = sorted(float(t.price * t.size) for t in hour)
-    threshold = notionals[int(0.99 * (len(notionals) - 1))]
-    minutes = {}
-    for t in hour:
-        price = float(t.price)
-        low, high = minutes.get(t.event_ms // 60_000, (price, price))
-        minutes[t.event_ms // 60_000] = (min(low, price), max(high, price))
-    if len(minutes) < 30:
+    stats = (
+        memo.get("stats")
+        if memo is not None and 0 <= now - memo.get("at", -STATS_TTL_MS) < STATS_TTL_MS
+        else None
+    )
+    if stats is None:
+        stats = hour_stats(trades, now)
+        if memo is not None:
+            memo.update(at=now, stats=stats or ())
+    if not stats:
         return {}
-    usual = mean(high - low for low, high in minutes.values())
+    threshold, usual = stats
     large = [t for t in window if float(t.price * t.size) >= threshold]
     buys = sum(float(t.price * t.size) for t in large if t.side == "Buy")
     total = sum(float(t.price * t.size) for t in large)

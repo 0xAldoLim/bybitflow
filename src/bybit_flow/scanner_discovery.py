@@ -89,7 +89,8 @@ def insilico_inputs(runtime, instrument, setup_timeframe, now, profile=False):
         key = now // 10_000
         if seen.get(instrument.symbol, (None,))[0] != key:
             try:
-                seen[instrument.symbol] = (key, tape_sides(tape.trades, now, tape.coverage_start))
+                memo = seen.setdefault(("stats", instrument.symbol), {})
+                seen[instrument.symbol] = (key, tape_sides(tape.trades, now, tape.coverage_start, memo))
             except Exception:  # noqa: BLE001 - an unreadable tape switches the rule off
                 seen[instrument.symbol] = (key, {})
         told = seen[instrument.symbol][1]

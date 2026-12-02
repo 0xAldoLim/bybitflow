@@ -185,3 +185,47 @@ def test_scanner_inputs_come_only_from_what_is_already_held():
     assert insilico_inputs(Mock(), instrument, "60", now, profile=True) == dict(
         leader_bars=None, tape={}, profile_bars=None
     )
+
+
+def test_hour_of_tape_is_read_once_per_five_minutes_not_every_call(monkeypatch):
+    trades, now = tape([100 + 0.05 * i for i in range(10)])
+    calls = []
+    real = insilico.hour_stats
+    monkeypatch.setattr(insilico, "hour_stats", lambda *a: calls.append(1) or real(*a))
+    memo = {}
+    for step in (0, 1_000, 2_000):
+        assert insilico.tape_sides(trades, now + step, now - 2 * HOUR, memo) == {"size_conviction": 1}
+    assert len(calls) == 1
+    later = [
+        Trade(
+            "X",
+            now + 400_000 - 50_000 + i * 4_000,
+            0,
+            f"l{i}",
+            "Buy",
+            Decimal(str(100 + 0.05 * i)),
+            Decimal(50),
+        )
+        for i in range(10)
+    ]
+    insilico.tape_sides(trades + later, now + 400_000, now - 2 * HOUR, memo)
+    assert len(calls) == 2  # Stale after five minutes.
+
+
+def test_trend_qualification_is_remembered_per_exact_bar_sequence(bars, monkeypatch):
+    from bybit_flow import features, quality_v211
+
+    quality_v211._QUALIFICATION.clear()
+    calls = []
+    real = features.candle_features
+    monkeypatch.setattr(features, "candle_features", lambda *a: calls.append(1) or real(*a))
+    asof = bars[-1].end
+    first = quality_v211.trend_qualification(bars, asof)
+    counted = len(calls)
+    assert counted >= 20
+    assert quality_v211.trend_qualification(bars, asof + 60_000) == first  # Same closed bars, later clock.
+    assert len(calls) == counted
+    first["trending up"] = "changed by a caller"
+    assert quality_v211.trend_qualification(bars, asof) != first  # Callers get their own copy.
+    quality_v211.trend_qualification(bars[:-1], asof)  # A different sequence is computed afresh.
+    assert len(calls) > counted

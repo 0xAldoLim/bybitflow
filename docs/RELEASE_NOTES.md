@@ -1,5 +1,18 @@
 # Release notes
 
+## 2.7.1 — Candidate generation no longer starves the scan loop
+
+2.7.0 pushed an already full event loop over the edge: scans timed out and the
+loop lagged by about 19 seconds. Measured cause: candidate generation spent
+three quarters of its time recomputing a trend check that only changes when a
+context bar closes, for every symbol, horizon and refresh; the new families
+added more calls on top.
+
+- The trend check is remembered per exact sequence of closed bars. Same
+  answers, about a quarter of the work.
+- The large-trade rule reads its hour of tape once per five minutes per symbol
+  and only the last minute on each call.
+
 ## 2.7.0 — The rest of the Insilico method runs live, as the owner's experiment
 
 None of it is validated. Six more setup families, each confirmed on the tape,
