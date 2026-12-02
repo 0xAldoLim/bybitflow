@@ -488,6 +488,16 @@ class Notifier:
             self.note_block(signal, "RULE_BLOCKED")
             return "blocked:RULE_BLOCKED"
 
+        quiet = getattr(self.settings, "kill_zone_quiet_minutes", 0)
+        if not update and quiet:
+            from .acceptance import minutes_to_kill_zone
+
+            if 0 < minutes_to_kill_zone(now_ms()) <= quiet:
+                # Owner's experiment from the Insilico material: no new position just before
+                # a session open. The setup stays tracked; it is not sent.
+                self.note_block(signal, "KILL_ZONE_QUIET")
+                return "blocked:KILL_ZONE_QUIET"
+
         gate = getattr(self.settings, "acceptance_gate", "off")
         if not update and gate != "off":
             if self.attach_proof(signal)["verdict"] != "ACCEPTED" and gate == "enforce":

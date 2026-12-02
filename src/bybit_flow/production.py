@@ -1,7 +1,7 @@
 """Explicit deterministic production validity policies; no profitability claim."""
 
 INTRADAY = {"SHORT_INTRADAY", "CORE_INTRADAY"}
-REVERSALS = {"liquidity_sweep", "range_rejection"}
+REVERSALS = {"liquidity_sweep", "range_rejection", "knife_catch"}
 RECLAIM_BAR_MS = 300_000
 
 

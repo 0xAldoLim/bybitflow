@@ -7,8 +7,10 @@ states on every alert what its rule has demonstrated.
 
 ## Current answer (2026-11-27, after two rounds)
 
-**No rule is proven profitable.** 92,174 replayed setups, 12 liquid perpetuals,
-58 rules tried: 50 rejected, 8 with too few setups to judge. Twenty-six
+**No rule is proven profitable.** The shipped report (regenerated 2026-12-02
+with the `knife_catch` family) has 93,413 replayed setups, 12 liquid perpetuals,
+69 rules: 60 rejected, 9 with too few setups to judge. The rounds described
+below were run at 58 rules. Twenty-six
 further rules from Insilico's method were all rejected, and twenty more on
 recorded ticks: six rejected, fourteen with too few setups. A 59th rule,
 declared later and tested on fresh symbols, was also rejected. A replication of
@@ -277,6 +279,25 @@ nearly continuous, so Binance trades are the price path for these rules.
 ```
 python analysis/insilico/tick_rules.py
 ```
+
+## `knife_catch`: live as the owner's experiment, rejected by this test
+
+The fifth scanner family (2.6.0) is Insilico's knife catch on completed bars:
+a flush on volume, then a counter candle on low volume. The owner chose to run
+it live without proof. Its replay, on the same three years and protocol:
+
+| Horizon | Setups | +1R first | Plan net per trade | Verdict |
+|---|---:|---:|---:|---|
+| Core intraday (1h), market entry | 675 | 55.4% | −0.05R | REJECTED |
+| Core intraday, resting entry at the close | 661 | 54.6% | +0.00R | REJECTED |
+| Short intraday (15m) | 465 | 50.8% | −0.45R | REJECTED |
+| Swing (4h) | 311 | 50.3% | −0.04R | REJECTED |
+
+The one-hour version leans the right way (55.4% on 675 setups; z +2.1 in the
+test period against a bar of 3.18) and held above 50% out of sample, but the
+plan does not net a profit after costs, so it is not accepted. The 15-minute
+version loses a third of its risk to costs. Every `knife_catch` alert carries
+this verdict in its "track record" line.
 
 ## What ACCEPTED means
 

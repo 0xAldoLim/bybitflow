@@ -160,7 +160,7 @@ def structural(
     reference = closed[anchor - 20 : anchor]
     high, low = max(b.high for b in reference), min(b.low for b in reference)
     level = (high if sign > 0 else low) if family == "breakout_retest" else (low if sign > 0 else high)
-    if family in {"trend_pullback", "liquidity_sweep"}:
+    if family in {"trend_pullback", "liquidity_sweep", "knife_catch"}:
         level = features["low" if sign > 0 else "high"]
     closes = [b.close for b in reference]
     travel = sum(abs(b - a) for a, b in zip(closes, closes[1:]))

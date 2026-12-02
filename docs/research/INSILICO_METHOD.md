@@ -123,6 +123,27 @@ flow reading BybitFlow rewards leans the wrong way, and the one that matches his
 definition of absorption leans the right way
 (`docs/audits/2026-11-28-recorded-readings.md`).
 
+## What runs live (an experiment, not a validated edge)
+
+From 2.6.0, by the owner's decision to try the ideas without waiting for proof:
+
+- **`knife_catch`**, a fifth setup family on every horizon. A flush (the three
+  bars before the last move at least 2.5 ATR from open to extreme, one of them
+  on at least 2.5 times normal volume), then a candle against it of at least
+  0.5 ATR on no more than half the flush's busiest volume. It is a reversal
+  family: it needs the same absorption-and-turn confirmation on the tape as a
+  liquidity sweep, has its stop beyond the flush extreme, and is graded by the
+  Setup Score like every other setup. It needs no trend or range backdrop,
+  which is the contrarian part.
+- **A quiet window before session opens.** No new setup is sent in the 60
+  minutes before 00:00, 07:00 or 13:30 UTC (`FLOW_KILL_ZONE_QUIET_MINUTES`).
+  Setups found then are still tracked and counted in the daily status.
+
+Not built: charting Bitcoin and executing on the highest-beta altcoin, range
+bars, trade-size triggers, single-print targets and sentiment. The first three
+need a different engine from the candle-structure scanner; the tick tests of
+them are in `docs/ACCEPTANCE.md`.
+
 ## What can and cannot be tested
 
 Tested from three years of one-minute candles with real aggressor delta, as

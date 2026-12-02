@@ -30,7 +30,8 @@ operational controls. Existing v2.2 checks remain available. See
 
 - Public REST and WebSocket adapters for Binance, Bybit, and OKX.
 - Automatic source selection, fixed-source operation, and bounded multi-source comparison.
-- Four deterministic setup families with closed-bar features and executed-flow confirmation.
+- Five deterministic setup families with closed-bar features and executed-flow confirmation. The fifth,
+  `knife_catch`, is the owner's experiment from the Insilico material and has no acceptance verdict in its favour.
 - Pressure → failed extension → reclaim/hold → fresh trade/OFI turn for newly
   generated intraday and swing reversal candidates; no additional feed or scanner.
 - V2.2 Setup Score with Evidence/Tradeability diagnostics, bounded event OFI,

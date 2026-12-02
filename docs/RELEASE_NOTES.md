@@ -1,5 +1,23 @@
 # Release notes
 
+## 2.6.0 — Two Insilico ideas run live, as the owner's experiment
+
+Neither is validated. The owner chose to try them without waiting for proof,
+and the engineering contract records that decision.
+
+- **`knife_catch`**, a fifth setup family on every horizon: a flush on volume,
+  then a counter candle on low volume. It is a reversal family, needs the same
+  tape confirmation as a liquidity sweep, and is graded and delivered by the
+  Setup Score like every other setup. In the acceptance replay it is REJECTED
+  on all three horizons; the one-hour version wins 55.4% of 675 setups but nets
+  −0.05R after costs. See [acceptance](ACCEPTANCE.md).
+- **Quiet window before session opens.** No new setup is sent in the 60 minutes
+  before 00:00, 07:00 or 13:30 UTC (`FLOW_KILL_ZONE_QUIET_MINUTES`, 0 turns it
+  off). Setups found then are tracked and counted in the daily status.
+- `acceptance_report.json` and `outcome_model.json` regenerated: 69 rules, none
+  ACCEPTED.
+- A database timing test that failed under load has a wider margin.
+
 ## 2.5.8 — Bybit tick stream no longer drops out about once an hour
 
 - With best-effort recording, a single event the recorder shed under load reset

@@ -17,6 +17,7 @@ BLOCKS = "delivery_blocks_v1"
 REASONS = {
     "BELOW_MIN_ALERT_TIER": "below the minimum grade",
     "RULE_BLOCKED": "rule blocked as wrong-sided",
+    "KILL_ZONE_QUIET": "found in the quiet hour before a session open",
     "RULE_NOT_ACCEPTED": "rule not accepted",
 }
 

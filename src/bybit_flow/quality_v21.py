@@ -25,7 +25,7 @@ def structural(bars, family, direction, context, features, asof):
     level = high if sign > 0 else low
     if family != "breakout_retest":
         level = low if sign > 0 else high
-    if family in {"liquidity_sweep", "trend_pullback"}:
+    if family in {"liquidity_sweep", "trend_pullback", "knife_catch"}:
         level = features["low" if sign > 0 else "high"]
     known = reference[-1].end
     closes = [b.close for b in reference]

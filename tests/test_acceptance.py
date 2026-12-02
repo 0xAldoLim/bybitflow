@@ -319,3 +319,72 @@ def test_kill_zone_tag_marks_alerts_sent_shortly_before_a_session_open(signal):
     assert forward_hypotheses(signal) == {}  # No time given, no tag.
     assert forward_hypotheses(signal, at(6, 30)) == {"clear_of_kill_zone": False}
     assert forward_hypotheses(signal, at(9, 0)) == {"clear_of_kill_zone": True}
+
+
+def _knife_bars(last_volume=150.0, spike=400.0):
+    from bybit_flow.models import Candle
+
+    hour = 3_600_000
+    bars = [Candle(i * hour, hour, 100.0, 100.5, 99.5, 100.0, 100.0, 10_000.0) for i in range(24)]
+    path = [(100.0, 98.0, 100.0), (98.0, 96.0, spike), (96.0, 94.0, 120.0)]
+    for i, (o, c, volume) in enumerate(path):
+        bars.append(Candle((24 + i) * hour, hour, o, o + 0.1, c - 0.2, c, volume, volume * 97))
+    bars.append(Candle(27 * hour, hour, 94.0, 95.7, 93.9, 95.5, last_volume, last_volume * 95))
+    return bars
+
+
+def test_knife_catch_needs_a_flush_on_volume_then_a_quiet_counter_candle():
+    from bybit_flow.strategy import FAMILIES, knife_catch
+
+    assert "knife_catch" in FAMILIES
+    assert knife_catch(_knife_bars(), 1.0, True) is True
+    assert knife_catch(_knife_bars(), 1.0, False) is False  # A flush down is not a short.
+    assert knife_catch(_knife_bars(last_volume=300.0), 1.0, True) is False  # Counter candle too busy.
+    assert knife_catch(_knife_bars(spike=150.0), 1.0, True) is False  # No volume in the flush.
+    assert knife_catch(_knife_bars(), 3.0, True) is False  # Too small against normal movement.
+    assert knife_catch(_knife_bars()[:20], 1.0, True) is False  # Not enough history.
+
+
+def test_knife_catch_is_treated_as_a_reversal_by_every_family_branch():
+    from bybit_flow import impact_efficiency, production, reversal_sequence
+
+    for group in (impact_efficiency.REVERSALS, production.REVERSALS, reversal_sequence.FAMILIES):
+        assert "knife_catch" in group
+
+
+@pytest.mark.parametrize(
+    "minutes,quiet,expected",
+    [
+        (30, 60, "blocked:KILL_ZONE_QUIET"),
+        (60, 60, "blocked:KILL_ZONE_QUIET"),
+        (61, 60, "sent"),
+        (0, 60, "sent"),
+        (30, 0, "sent"),
+    ],
+)
+async def test_no_new_alert_in_the_quiet_window_before_a_session_open(
+    settings, signal, notification_clock, monkeypatch, minutes, quiet, expected
+):
+    from bybit_flow.config import Settings
+
+    assert Settings(_env_file=None).kill_zone_quiet_minutes == 60
+    monkeypatch.setattr("bybit_flow.acceptance.minutes_to_kill_zone", lambda at_ms: minutes)
+    cfg = settings.model_copy(
+        update={
+            "research_alerts": True,
+            "kill_zone_quiet_minutes": quiet,
+            "research_webhook": SecretStr("https://discord.com/api/webhooks/mock/test"),
+        }
+    )
+    signal.state = "CONFIRMED"
+    store = Store(settings.data_dir)
+    store.signal(signal)
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        return httpx.Response(200, json={"id": "mock-id"})
+
+    notifier = Notifier(cfg, store, httpx.MockTransport(handle))
+    assert await notifier.send_research(signal) == expected
+    assert bool(calls) == (expected == "sent")

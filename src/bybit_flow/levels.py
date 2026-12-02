@@ -38,7 +38,7 @@ def targets(entry, stop, direction, family, bars, tick, asof, profile=None):
             candidates.append((center.high, "confirmed opposing swing", right.end))
         elif sign < 0 and center.low < left.low and center.low <= right.low:
             candidates.append((center.low, "confirmed opposing swing", right.end))
-    if family in {"range_rejection", "liquidity_sweep"}:
+    if family in {"range_rejection", "liquidity_sweep", "knife_catch"}:
         boundary = max(b.high for b in bars[-20:-1]) if sign > 0 else min(b.low for b in bars[-20:-1])
         candidates.append((boundary, "opposing established range", bars[-2].end))
     # The same downstream fee/slippage/funding/RR gate still accepts or rejects.
@@ -107,6 +107,7 @@ def build_stop_plan(
     anchor = adverse(getattr(last, attr), structural)
     kind = {
         "liquidity_sweep": "swept extreme and confirmed structure",
+        "knife_catch": "flush extreme and confirmed structure",
         "range_rejection": "range deviation extreme",
         "trend_pullback": "pullback and confirmed structural swing",
         "breakout_retest": "failed retest and confirmed structure",

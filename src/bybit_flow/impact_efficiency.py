@@ -3,7 +3,7 @@
 from .setup_common import causal, clamp, envelope, number, positive
 
 POLICY = "impact-efficiency-v1"
-REVERSALS = {"liquidity_sweep", "range_rejection"}
+REVERSALS = {"liquidity_sweep", "range_rejection", "knife_catch"}
 
 
 def assess(signal, now, ofi=None, history=()):

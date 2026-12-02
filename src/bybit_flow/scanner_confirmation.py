@@ -764,7 +764,7 @@ class ConfirmationEngine:
                     s.evidence["market_alignment"] = alignment
                     if alignment["blocked"]:
                         s.gates.append(alignment["reason"])
-                    if s.family in {"liquidity_sweep", "range_rejection"}:
+                    if s.family in {"liquidity_sweep", "range_rejection", "knife_catch"}:
                         sign = 1 if s.direction == "LONG" else -1
                         participation = (
                             sign * flow.get("delta_pct", 0) >= 10 and flow.get("delta_persistence", 0) >= 0.5

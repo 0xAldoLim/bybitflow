@@ -24,7 +24,7 @@ def usable(value, source, now, ttl=960_000):
 def location(signal, now):
     e, sign = signal.evidence, 1 if signal.direction == "LONG" else -1
     r, trigger = e.get("range", {}), e.get("structural_trigger", {})
-    reversal = signal.family in {"liquidity_sweep", "range_rejection"}
+    reversal = signal.family in {"liquidity_sweep", "range_rejection", "knife_catch"}
     lower, upper = r.get("low"), r.get("high")
     position = (
         (signal.entry - lower) / (upper - lower)
@@ -135,7 +135,9 @@ def mechanism(signal, flow_confirmed, now=None):
         state = "INEFFICIENT_AGGRESSION"
         basis = "Aggression lacked a supported directional price response"
     fraction = (
-        max(directional, absorbed) if signal.family in {"liquidity_sweep", "range_rejection"} else directional
+        max(directional, absorbed)
+        if signal.family in {"liquidity_sweep", "range_rejection", "knife_catch"}
+        else directional
     )
     if e.get("flow_confirmation_mode") == "CROSS_VENUE_SUBSTITUTION":
         remote = e.get("flow_substitution", {})
@@ -341,7 +343,7 @@ def score(signal, flow_confirmed, now):
     if (
         sequence.get("continuation_risk")
         and sequence.get("forced_sign") == (-1 if signal.direction == "LONG" else 1)
-        and signal.family in {"liquidity_sweep", "range_rejection"}
+        and signal.family in {"liquidity_sweep", "range_rejection", "knife_catch"}
     ):
         process["score"] = min(process["score"], 40)
         process["explanation"] += "; opposing forced flow is still accelerating"

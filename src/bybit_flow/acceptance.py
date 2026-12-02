@@ -105,7 +105,7 @@ DEFAULT_SYMBOLS = (
 BASELINE = "BASELINE_DAILY"
 BASELINE_LOOKBACKS = {"momentum_24h": 6, "momentum_72h": 18, "momentum_168h": 42}  # 4h bars
 TIERS = ("SSS", "SS", "S", "A", "B", "C", "D", "E", "F")
-FAMILIES = ("liquidity_sweep", "trend_pullback", "range_rejection", "breakout_retest")
+FAMILIES = ("liquidity_sweep", "trend_pullback", "range_rejection", "breakout_retest", "knife_catch")
 FUNDING_WINDOW, FUNDING_MIN = 270, 90
 MIN_TEST, MIN_HOLDOUT = 200, 50
 
