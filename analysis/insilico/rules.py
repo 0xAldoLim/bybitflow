@@ -98,8 +98,12 @@ class Bars:
 
 
 def rolling_mean(x, n):
-    """Mean of the previous n values (excluding the current one); nan until available."""
-    c = np.concatenate(([0.0], np.cumsum(x)))
+    """Mean of the previous n values (excluding the current one); nan until available.
+
+    Leading nans in the input (a derived series that is not defined for its first
+    few bars) count as zero, so they cannot poison the whole cumulative sum.
+    """
+    c = np.concatenate(([0.0], np.cumsum(np.nan_to_num(x))))
     out = np.full(len(x), np.nan)
     out[n:] = (c[n:-1] - c[: -n - 1]) / n
     return out
