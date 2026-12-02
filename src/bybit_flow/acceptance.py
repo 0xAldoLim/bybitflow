@@ -105,7 +105,14 @@ DEFAULT_SYMBOLS = (
 BASELINE = "BASELINE_DAILY"
 BASELINE_LOOKBACKS = {"momentum_24h": 6, "momentum_72h": 18, "momentum_168h": 42}  # 4h bars
 TIERS = ("SSS", "SS", "S", "A", "B", "C", "D", "E", "F")
-FAMILIES = ("liquidity_sweep", "trend_pullback", "range_rejection", "breakout_retest", "knife_catch")
+FAMILIES = ("liquidity_sweep", "trend_pullback", "range_rejection", "breakout_retest", "knife_catch") + (
+    "beta_knife",
+    "range_bar_momentum",
+    "range_bar_exhaustion",
+    "size_conviction",
+    "size_absorption",
+    "gap_fill",
+)
 FUNDING_WINDOW, FUNDING_MIN = 270, 90
 MIN_TEST, MIN_HOLDOUT = 200, 50
 
@@ -327,10 +334,23 @@ def replay_symbol(args):
     bars = {k: aggregate(rows, ms) for k, ms in TIMEFRAMES.items()}
     ends = {k: [b.end for b in v] for k, v in bars.items()}
     times = [r[0] for r in rows]
+    # The Insilico beta rule reads Bitcoin's bars; the leader itself has none.
+    leader_file = directory / "BTCUSDT.json"
+    leader = {}
+    if symbol != "BTCUSDT" and leader_file.exists():
+        leader_rows = json.loads(leader_file.read_text())
+        leader = {k: aggregate(leader_rows, ms) for k, ms in TIMEFRAMES.items()}
+    leader_ends = {k: [b.end for b in v] for k, v in leader.items()}
 
     def tail(tf, asof, n):
         i = bisect.bisect_right(ends[tf], asof)
         return bars[tf][max(0, i - n) : i]
+
+    def leader_tail(tf, asof, n):
+        if tf not in leader:
+            return None
+        i = bisect.bisect_right(leader_ends[tf], asof)
+        return leader[tf][max(0, i - n) : i]
 
     out, seen, errors = [], set(), 0
     for horizon in horizons:
@@ -353,6 +373,9 @@ def replay_symbol(args):
                     horizon=horizon,
                     quality_policy="trade-validity-v22",
                     reversal_timing=True,
+                    leader_bars=leader_tail(setup, asof, 120),
+                    # Yesterday's 15-minute bars for the single-print rule, intraday only.
+                    profile_bars=tail("15", asof, 200) if horizon == "CORE_INTRADAY" else None,
                     **({"families": families} if families else {}),
                 )
             except Exception:  # noqa: BLE001 - counted and reported

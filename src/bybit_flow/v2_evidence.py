@@ -24,7 +24,15 @@ def usable(value, source, now, ttl=960_000):
 def location(signal, now):
     e, sign = signal.evidence, 1 if signal.direction == "LONG" else -1
     r, trigger = e.get("range", {}), e.get("structural_trigger", {})
-    reversal = signal.family in {"liquidity_sweep", "range_rejection", "knife_catch"}
+    reversal = signal.family in {
+        "liquidity_sweep",
+        "range_rejection",
+        "knife_catch",
+        "beta_knife",
+        "range_bar_exhaustion",
+        "size_absorption",
+        "gap_fill",
+    }
     lower, upper = r.get("low"), r.get("high")
     position = (
         (signal.entry - lower) / (upper - lower)
@@ -136,7 +144,16 @@ def mechanism(signal, flow_confirmed, now=None):
         basis = "Aggression lacked a supported directional price response"
     fraction = (
         max(directional, absorbed)
-        if signal.family in {"liquidity_sweep", "range_rejection", "knife_catch"}
+        if signal.family
+        in {
+            "liquidity_sweep",
+            "range_rejection",
+            "knife_catch",
+            "beta_knife",
+            "range_bar_exhaustion",
+            "size_absorption",
+            "gap_fill",
+        }
         else directional
     )
     if e.get("flow_confirmation_mode") == "CROSS_VENUE_SUBSTITUTION":
@@ -343,7 +360,16 @@ def score(signal, flow_confirmed, now):
     if (
         sequence.get("continuation_risk")
         and sequence.get("forced_sign") == (-1 if signal.direction == "LONG" else 1)
-        and signal.family in {"liquidity_sweep", "range_rejection", "knife_catch"}
+        and signal.family
+        in {
+            "liquidity_sweep",
+            "range_rejection",
+            "knife_catch",
+            "beta_knife",
+            "range_bar_exhaustion",
+            "size_absorption",
+            "gap_fill",
+        }
     ):
         process["score"] = min(process["score"], 40)
         process["explanation"] += "; opposing forced flow is still accelerating"

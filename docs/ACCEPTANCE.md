@@ -8,8 +8,8 @@ states on every alert what its rule has demonstrated.
 ## Current answer (2026-11-27, after two rounds)
 
 **No rule is proven profitable.** The shipped report (regenerated 2026-12-02
-with the `knife_catch` family) has 93,413 replayed setups, 12 liquid perpetuals,
-69 rules: 60 rejected, 9 with too few setups to judge. The rounds described
+with the Insilico families) has 103,274 replayed setups, 12 liquid perpetuals,
+101 rules: 64 rejected, 37 with too few setups to judge. The rounds described
 below were run at 58 rules. Twenty-six
 further rules from Insilico's method were all rejected, and twenty more on
 recorded ticks: six rejected, fourteen with too few setups. A 59th rule,
@@ -298,6 +298,33 @@ test period against a bar of 3.18) and held above 50% out of sample, but the
 plan does not net a profit after costs, so it is not accepted. The 15-minute
 version loses a third of its risk to costs. Every `knife_catch` alert carries
 this verdict in its "track record" line.
+
+## The other Insilico families (2.7.0): live as the owner's experiment
+
+Same replay, same protocol, bar at 3.29 for the 101 rules in the report.
+
+| Family | Horizon | Setups | +1R first | Plan net per trade | Verdict |
+|---|---|---:|---:|---:|---|
+| `gap_fill` | Core intraday | 9,310 | 49.6% | −0.22R | REJECTED |
+| `beta_knife` | Short intraday | 197 | 49.7% | −0.29R | Too few |
+| `beta_knife` | Core intraday | 182 | 51.1% | −0.04R | Too few |
+| `beta_knife` | Swing | 90 | 45.6% | −0.23R | Too few |
+| `range_bar_exhaustion` | all three | 53 | 26% to 63% | −0.89R to +0.26R | Too few |
+| `range_bar_momentum` | Core, Swing | 29 | 47% to 56% | −0.12R to +0.03R | Too few |
+| `size_conviction`, `size_absorption` | live tape only | — | — | — | Cannot be replayed |
+
+- **`gap_fill` is the one with a real sample, and it is flat before costs.**
+  49.6% on 9,310 setups. The replay offers it at every hour; live it only runs
+  in the first hours of the UTC day, so live counts will be lower.
+- **`beta_knife` shows nothing on about 470 setups.** Reading the knife catch on
+  Bitcoin and trading the high-beta symbol did no better than trading the
+  symbol's own (the one-hour `knife_catch` won 55.4%).
+- **The range-bar families barely appear in a replay**, because a replay looks
+  once per setup bar and they need the last range bar to complete on the newest
+  candle. The live scanner looks every cycle and will see more. The tick test
+  above is the better evidence so far: too few to judge.
+- **The two trade-size families need the live tape.** Their tick test was flat
+  on 390 and 437 setups.
 
 ## What ACCEPTED means
 

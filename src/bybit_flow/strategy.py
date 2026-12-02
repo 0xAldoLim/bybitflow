@@ -1,12 +1,18 @@
-"""Five independent, experimental setup families; same function in scanner and replay."""
+"""Independent, experimental setup families; same function in scanner and replay.
+
+Four candle-structure families, plus the owner's experiment from the Insilico material
+(`insilico.py`). None is validated.
+"""
 
 import hashlib
 from decimal import ROUND_HALF_UP, Decimal
 
+from . import insilico
 from .features import candle_features
 from .models import Signal
 
-FAMILIES = ("liquidity_sweep", "trend_pullback", "range_rejection", "breakout_retest", "knife_catch")
+FAMILIES = ("liquidity_sweep", "trend_pullback", "range_rejection", "breakout_retest") + insilico.FAMILIES
+knife_catch = insilico.knife_catch
 
 
 def candidates(
@@ -23,6 +29,9 @@ def candidates(
     quality_policy=False,
     structural_observations=None,
     reversal_timing=False,
+    leader_bars=None,
+    tape=None,
+    profile_bars=None,
 ):
     context_bars, setup_bars, execution_bars = [
         [b for b in bars if b.end <= asof] for bars in (context_bars, setup_bars, execution_bars)
@@ -46,6 +55,16 @@ def candidates(
         context_features["trend_qualification"] = quality_v211.trend_qualification(context_bars, asof)
     last, prior = setup_bars[-1], setup_bars[-2]
     atr = setup_features["atr"]
+    told = insilico.observe(
+        instrument.symbol,
+        setup_bars,
+        execution_bars,
+        atr,
+        asof,
+        [b for b in leader_bars or () if b.end <= asof],
+        tape,
+        [b for b in profile_bars or () if b.end <= asof],
+    )
     plans = []
     for direction in ("LONG", "SHORT"):
         long = direction == "LONG"
@@ -80,7 +99,8 @@ def candidates(
                 and last.close < min(c.low for c in setup_bars[-22:-2])
             ),
         }
-        rules["knife_catch"] = knife_catch(setup_bars, atr, long)
+        for name in insilico.FAMILIES:
+            rules[name] = told.get(name, (0,))[0] == (1 if long else -1)
         base_level = level
         for family in families:
             level = base_level
@@ -210,7 +230,16 @@ def candidates(
             staged = bool(
                 reversal_timing
                 and quality_policy == "trade-validity-v22"
-                and family in {"range_rejection", "liquidity_sweep", "knife_catch"}
+                and family
+                in {
+                    "range_rejection",
+                    "liquidity_sweep",
+                    "knife_catch",
+                    "beta_knife",
+                    "range_bar_exhaustion",
+                    "size_absorption",
+                    "gap_fill",
+                }
                 and horizon in {"SHORT_INTRADAY", "CORE_INTRADAY", "SWING"}
             )
             if staged:
@@ -240,12 +269,22 @@ def candidates(
                     invalidation=f"Price breaches {rounded(stop)}; data gap or regime loss also invalidates",
                     reason=f"{family}: causal 1H rule in {context_features['regime']}; executed-flow confirmation required",
                     evidence={
+                        **({"insilico": dict(told[family][1], rule=family)} if family in told else {}),
                         **({"frozen_structure": structure} if structure else {}),
                         "production_policies": dict(
                             **({"reversal_timing": REVERSAL_POLICY} if staged else {}),
                             confirmation="intraday-confirmation-v2"
                             if horizon in {"SHORT_INTRADAY", "CORE_INTRADAY"}
-                            and family in {"liquidity_sweep", "range_rejection", "knife_catch"}
+                            and family
+                            in {
+                                "liquidity_sweep",
+                                "range_rejection",
+                                "knife_catch",
+                                "beta_knife",
+                                "range_bar_exhaustion",
+                                "size_absorption",
+                                "gap_fill",
+                            }
                             else "family-executed-flow-v1",
                             market_alignment="market-alignment-v2",
                             scoring="native-evidence-4",
@@ -315,6 +354,21 @@ def candidates(
             signal.tp1, signal.tp2 = selected["tp1"], selected["tp2"]
             signal.evidence["level_policy"] = selected
             signal.evidence["target_method"] = selected["target_method"]
+            edge = (signal.evidence.get("insilico") or {}).get("far_edge")
+            if signal.family == "gap_fill" and edge:
+                # The gap's far edge is the whole thesis; a structural target would replace it.
+                sign = 1 if signal.direction == "LONG" else -1
+                tick = instrument.tick
+                signal.tp1 = float(
+                    (Decimal(str(edge)) / tick).to_integral_value(rounding=ROUND_HALF_UP) * tick
+                )
+                signal.tp2 = float(
+                    (Decimal(str(edge + sign * abs(signal.entry - signal.stop))) / tick).to_integral_value(
+                        rounding=ROUND_HALF_UP
+                    )
+                    * tick
+                )
+                signal.evidence["target_method"] = "far edge of yesterday's single-print zone"
             signal.version += ":structural-levels-v3"
             signal.id = hashlib.sha256((signal.id + ":structural-levels-v3").encode()).hexdigest()[:24]
         signal.source = instrument.exchange
@@ -323,31 +377,6 @@ def candidates(
         if instrument.exchange != "bybit":
             signal.id = hashlib.sha256((instrument.exchange + ":" + signal.id).encode()).hexdigest()[:24]
     return plans
-
-
-def knife_catch(bars, atr, long):
-    """Insilico's knife catch on completed bars: a flush, then a counter candle on low volume.
-
-    The flush is the three bars before the last: at least 2.5 ATR from its open to its
-    extreme, with a bar of at least 2.5 times the average volume of the 20 bars before it.
-    The last bar closes against the flush by at least 0.5 ATR on no more than half the
-    volume of the flush's busiest bar: selling (buying) has run out. The thresholds are a
-    translation of his description, not his numbers, and nothing here is validated.
-    """
-    if len(bars) < 24 or not atr or atr <= 0 or not all(hasattr(b, "volume") for b in bars[-24:]):
-        return False
-    flush, last = bars[-4:-1], bars[-1]
-    usual = sum(b.volume for b in bars[-24:-4]) / 20
-    peak = max(b.volume for b in flush)
-    extent = flush[0].open - min(b.low for b in flush) if long else max(b.high for b in flush) - flush[0].open
-    body = last.close - last.open if long else last.open - last.close
-    return bool(
-        usual > 0
-        and extent >= 2.5 * atr
-        and peak >= 2.5 * usual
-        and body >= 0.5 * atr
-        and last.volume <= 0.5 * peak
-    )
 
 
 def confirm(signal, flow, execution_bars):
@@ -359,7 +388,15 @@ def confirm(signal, flow, execution_bars):
     ):
         return False
     # Distinct families use distinct execution triggers; none claims validation.
-    if signal.family in {"liquidity_sweep", "range_rejection", "knife_catch"}:
+    if signal.family in {
+        "liquidity_sweep",
+        "range_rejection",
+        "knife_catch",
+        "beta_knife",
+        "range_bar_exhaustion",
+        "size_absorption",
+        "gap_fill",
+    }:
         return flow["absorption_long" if long else "absorption_short"] and (
             execution_bars[-1].close > execution_bars[-1].open
             if long

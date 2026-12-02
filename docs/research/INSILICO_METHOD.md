@@ -139,10 +139,37 @@ From 2.6.0, by the owner's decision to try the ideas without waiting for proof:
   minutes before 00:00, 07:00 or 13:30 UTC (`FLOW_KILL_ZONE_QUIET_MINUTES`).
   Setups found then are still tracked and counted in the daily status.
 
-Not built: charting Bitcoin and executing on the highest-beta altcoin, range
-bars, trade-size triggers, single-print targets and sentiment. The first three
-need a different engine from the candle-structure scanner; the tick tests of
-them are in `docs/ACCEPTANCE.md`.
+From 2.7.0 the rest of the method that can be written down runs too. Each is
+a setup family in `src/bybit_flow/insilico.py`, confirmed on the tape, graded
+by the Setup Score and delivered like every other setup:
+
+| Family | His idea | Trigger |
+|---|---|---|
+| `beta_knife` | Chart Bitcoin, execute on the high-beta altcoin | Bitcoin prints a knife catch; the symbol's beta to Bitcoin over the last 100 bars is at least 1.3 and its own bar closed with the trade |
+| `range_bar_momentum` | Time is noise; momentum | Three range bars the same way on rising volume, the last one just completed: join |
+| `range_bar_exhaustion` | Time is noise; exhaustion | Four range bars the same way on falling volume: fade |
+| `size_conviction` | Trade size gives timing; conviction | In 60 seconds, at least 8 large trades, 80% one side, and price moved a normal minute's range with them: join |
+| `size_absorption` | Absorption | The same large one-sided flow and price refused to move: trade against it |
+| `gap_fill` | You see gap, you fill gap | Price is outside yesterday's single-print zone and 0.3% to 3% from its far edge: trade to the far edge, which is the first target |
+
+How they read the market:
+
+- Range bars close when price has travelled twice the average range of the
+  last 100 execution-timeframe candles. They are built from candle closes, not
+  from ticks.
+- A large trade is in the top 1% of that symbol's trade sizes over the previous
+  hour, on the live tape of the scanner's own venue. These two families exist
+  only live: candles cannot replay them, so their alerts say the rule has not
+  been through the acceptance test. The tick test of the same idea was flat.
+- `gap_fill` runs on the core intraday horizon during the first hours of the
+  UTC day, while the whole of yesterday is still in the 15-minute candle cache.
+- Reversal families (`knife_catch`, `beta_knife`, `range_bar_exhaustion`,
+  `size_absorption`, `gap_fill`) need absorption and a turn on the tape, like a
+  liquidity sweep. The two join families need initiative flow, like a trend
+  pullback.
+
+Not built: crowd sentiment. There is no feed of it, and inventing a proxy
+would not be his idea.
 
 ## What can and cannot be tested
 

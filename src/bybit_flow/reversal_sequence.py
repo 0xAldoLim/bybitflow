@@ -13,7 +13,15 @@ POLICY = "exhaustion-reclaim-v1"
 CONTEXT_MS = 60_000
 TRIGGER_MS = 15_000
 TTL_MS = 15_000
-FAMILIES = {"liquidity_sweep", "range_rejection", "knife_catch"}
+FAMILIES = {
+    "liquidity_sweep",
+    "range_rejection",
+    "knife_catch",
+    "beta_knife",
+    "range_bar_exhaustion",
+    "size_absorption",
+    "gap_fill",
+}
 
 
 def enabled(signal):

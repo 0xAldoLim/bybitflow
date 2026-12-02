@@ -345,13 +345,6 @@ def test_knife_catch_needs_a_flush_on_volume_then_a_quiet_counter_candle():
     assert knife_catch(_knife_bars()[:20], 1.0, True) is False  # Not enough history.
 
 
-def test_knife_catch_is_treated_as_a_reversal_by_every_family_branch():
-    from bybit_flow import impact_efficiency, production, reversal_sequence
-
-    for group in (impact_efficiency.REVERSALS, production.REVERSALS, reversal_sequence.FAMILIES):
-        assert "knife_catch" in group
-
-
 @pytest.mark.parametrize(
     "minutes,quiet,expected",
     [

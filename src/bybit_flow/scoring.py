@@ -66,7 +66,15 @@ def score(
     cross_fraction = sum(v == supportive for k, v in contexts.items() if k != signal.symbol) / max(
         1, len([k for k in contexts if k != signal.symbol])
     )
-    reversal = signal.family in {"liquidity_sweep", "range_rejection", "knife_catch"}
+    reversal = signal.family in {
+        "liquidity_sweep",
+        "range_rejection",
+        "knife_catch",
+        "beta_knife",
+        "range_bar_exhaustion",
+        "size_absorption",
+        "gap_fill",
+    }
     if reversal:
         opposing = flow.get("sell_notional" if sign > 0 else "buy_notional", 0)
         defended = flow.get("defended_notional", {}).get(signal.direction, 0)

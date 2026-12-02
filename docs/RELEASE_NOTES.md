@@ -1,5 +1,26 @@
 # Release notes
 
+## 2.7.0 — The rest of the Insilico method runs live, as the owner's experiment
+
+None of it is validated. Six more setup families, each confirmed on the tape,
+graded by the Setup Score and delivered like every other setup
+([method and triggers](research/INSILICO_METHOD.md)):
+
+- `beta_knife`: Bitcoin's knife catch, traded on a symbol with beta of 1.3 or more.
+- `range_bar_momentum` and `range_bar_exhaustion`: range bars instead of time candles.
+- `size_conviction` and `size_absorption`: the large trades of the last minute
+  on the live tape.
+- `gap_fill`: trade to the far edge of yesterday's single-print zone.
+
+The rules live in `insilico.py`. They read only what the scanner already holds
+(candle cache and live tape); nothing new is fetched or subscribed.
+
+Acceptance replay, regenerated (101 rules, none ACCEPTED): `gap_fill` is
+REJECTED on 9,310 setups (49.6%); `beta_knife` and the range-bar families have
+too few setups to judge; the two trade-size families cannot be replayed from
+candles. See [acceptance](ACCEPTANCE.md). Crowd sentiment is not built: there
+is no feed for it.
+
 ## 2.6.0 — Two Insilico ideas run live, as the owner's experiment
 
 Neither is validated. The owner chose to try them without waiting for proof,

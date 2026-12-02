@@ -69,6 +69,39 @@ class RuntimePorts(Protocol):
     volume_research: Any
 
 
+def insilico_inputs(runtime, instrument, setup_timeframe, now, profile=False):
+    """Inputs the Insilico families read, taken only from what the scanner already holds.
+
+    Bitcoin's bars and yesterday's 15-minute bars come from the candle cache and the large
+    trades from the live tape. Nothing is fetched; a missing input switches its rule off.
+    """
+    from .insilico import LEADER, tape_sides
+
+    cache = getattr(runtime, "candle_cache", None)
+    cache = cache if isinstance(cache, dict) else {}
+    tapes = getattr(getattr(runtime, "streams", None), "tapes", None)
+    tape = tapes.get(instrument.symbol) if isinstance(tapes, dict) else None
+    told = {}
+    if tape is not None:
+        seen = getattr(runtime, "_insilico_tape", None)
+        if not isinstance(seen, dict):
+            seen = runtime._insilico_tape = {}
+        key = now // 10_000
+        if seen.get(instrument.symbol, (None,))[0] != key:
+            try:
+                seen[instrument.symbol] = (key, tape_sides(tape.trades, now, tape.coverage_start))
+            except Exception:  # noqa: BLE001 - an unreadable tape switches the rule off
+                seen[instrument.symbol] = (key, {})
+        told = seen[instrument.symbol][1]
+    leader = cache.get((LEADER, setup_timeframe))
+    own = cache.get((instrument.symbol, "15")) if profile else None
+    return dict(
+        leader_bars=leader[1] if leader else None,
+        tape=told,
+        profile_bars=own[1] if own else None,
+    )
+
+
 class MarketDiscoveryCoordinator:
     def __init__(self, runtime: RuntimePorts):
         self.runtime = runtime
@@ -154,6 +187,7 @@ class MarketDiscoveryCoordinator:
             quality_policy="trade-validity-v22",
             reversal_timing=True,
             structural_observations=observations,
+            **insilico_inputs(runtime, instrument, "60", evaluated, profile=True),
         )
         runtime.remember_structures(instrument, "CORE_INTRADAY", observations, evaluated)
         for signal in plans:
@@ -223,6 +257,7 @@ class MarketDiscoveryCoordinator:
                 quality_policy="trade-validity-v22",
                 reversal_timing=True,
                 structural_observations=observations,
+                **insilico_inputs(runtime, instrument, profile.setup, now),
             )
             runtime.remember_structures(instrument, name, observations, now)
             for signal in plans:
