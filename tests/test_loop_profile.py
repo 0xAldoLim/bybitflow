@@ -58,8 +58,9 @@ def test_selector_wait_is_idle_and_foreign_code_is_labelled():
         "(outside this package)": round(1 / 3, 4),
     }
     assert got["tasks"] == [["operational.monitor", round(1 / 3, 4)]]
+    assert got["callers"] == [["operational.monitor:7 > storage.offer", round(1 / 3, 4)]]
     assert LoopSampler().snapshot() == dict(
-        samples=0, interval_ms=250, busy_fraction=None, functions=[], lines=[], tasks=[]
+        samples=0, interval_ms=250, busy_fraction=None, functions=[], lines=[], tasks=[], callers=[]
     )
 
 

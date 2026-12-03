@@ -1,5 +1,16 @@
 # Release notes
 
+## 2.7.3 — Order-book features cost a third of what they did
+
+Measured with the loop profile: about a fifth of the scanner's busy time went
+to walking each order book several times for one set of numbers.
+
+- The once-a-second depth sample walks the book once, not three times.
+- The liquidity frame multiplies each level and each change once, not six and
+  five times. Both give the same numbers as before; tests compare them with the
+  previous formulas on random books.
+- The loop profile also names who called the shared database and storage code.
+
 ## 2.7.2 — The scanner reports where its event loop is busy
 
 - `operational_health.loop_profile` now carries, once a minute, the share of

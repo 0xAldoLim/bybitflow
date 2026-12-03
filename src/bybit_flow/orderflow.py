@@ -125,29 +125,38 @@ class Book:
             return {"available": False}
         bid, ask = max(self.bids), min(self.asks)
         mid = (bid + ask) / 2
-        depth = {}
-        for bps in (5, 10, 25):
-            bid_min = mid * (1 - D(bps) / 10000)
-            ask_max = mid * (1 + D(bps) / 10000)
-            b = sum(p * q for p, q in self.bids.items() if p >= bid_min)
-            a = sum(p * q for p, q in self.asks.items() if p <= ask_max)
-            depth[str(bps)] = dict(
-                bid=float(b), ask=float(a), imbalance=float((b - a) / (b + a)) if b + a else 0
-            )
-        changes = [c for c in self.changes if now - 60_000 <= c[0] <= now]
-        replenish = {
-            side: float(sum(p * q for _, s, p, q in changes if s == side and q > 0))
-            for side in ("bid", "ask")
-        }
-        depletion = {
-            side: float(-sum(p * q for _, s, p, q in changes if s == side and q < 0))
-            for side in ("bid", "ask")
-        }
-        # Depletion combines fills and cancellations; it is not cancellation volume.
+        # Each level and each change is multiplied once and added to every sum it belongs
+        # to, in the original order, so the results are the ones the separate passes gave.
+        bands = [(str(bps), mid * (1 - D(bps) / 10000), mid * (1 + D(bps) / 10000)) for bps in (5, 10, 25)]
+        within = {key: {"bid": 0, "ask": 0} for key, _, _ in bands}
         concentration = {}
         for side, levels in (("bid", self.bids), ("ask", self.asks)):
-            notionals = [float(p * q) for p, q in levels.items()]
+            notionals = []
+            for p, q in levels.items():
+                notional = p * q
+                notionals.append(float(notional))
+                for key, bid_min, ask_max in bands:
+                    if p >= bid_min if side == "bid" else p <= ask_max:
+                        within[key][side] += notional
             concentration[side] = max(notionals) / sum(notionals) if notionals else None
+        depth = {}
+        for key, _, _ in bands:
+            b, a = within[key]["bid"], within[key]["ask"]
+            depth[key] = dict(bid=float(b), ask=float(a), imbalance=float((b - a) / (b + a)) if b + a else 0)
+        added, removed, signed = {"bid": 0, "ask": 0}, {"bid": 0, "ask": 0}, []
+        for at, s, p, q in self.changes:
+            if not now - 60_000 <= at <= now:
+                continue
+            notional = p * q
+            if s in added:
+                if q > 0:
+                    added[s] += notional
+                elif q < 0:
+                    removed[s] += notional
+            signed.append((1 if s == "bid" else -1) * float(notional))
+        replenish = {side: float(added[side]) for side in ("bid", "ask")}
+        # Depletion combines fills and cancellations; it is not cancellation volume.
+        depletion = {side: float(-removed[side]) for side in ("bid", "ask")}
         return dict(
             available=True,
             event_ms=self.event_ms,
@@ -176,7 +185,7 @@ class Book:
             ),
             replenishment_60s=replenish,
             depletion_60s=depletion,
-            visible_flow_imbalance=sum((1 if s == "bid" else -1) * float(p * q) for _, s, p, q in changes),
+            visible_flow_imbalance=sum(signed),  # sum() keeps its compensated float addition
             bids=[[str(p), str(q)] for p, q in sorted(self.bids.items(), reverse=True)[:50]],
             asks=[[str(p), str(q)] for p, q in sorted(self.asks.items())[:50]],
         )

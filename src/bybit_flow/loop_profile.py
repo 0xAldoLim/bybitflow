@@ -15,6 +15,8 @@ import threading
 from collections import Counter
 
 IDLE_FUNCTIONS = {"select", "_poll", "poll"}
+# Shared plumbing says little on its own; for these the sample also names who called.
+PLUMBING = {"db_runtime", "storage"}
 
 
 class LoopSampler:
@@ -29,7 +31,7 @@ class LoopSampler:
 
     def _reset(self):
         self.samples = self.idle = 0
-        self.functions, self.lines, self.tasks = Counter(), Counter(), Counter()
+        self.functions, self.lines, self.tasks, self.callers = Counter(), Counter(), Counter(), Counter()
 
     def start(self):
         """Call from the thread that runs the event loop."""
@@ -53,7 +55,7 @@ class LoopSampler:
         if frame is None:
             return
         idle = frame.f_code.co_name in IDLE_FUNCTIONS
-        inner = outer = None
+        inner = outer = caller = None
         while frame is not None:
             filename = os.path.normcase(frame.f_code.co_filename)
             if filename.startswith(self.package):
@@ -61,6 +63,8 @@ class LoopSampler:
                 here = (f"{module}.{frame.f_code.co_name}", frame.f_lineno)
                 inner = inner or here
                 outer = here
+                if caller is None and module not in PLUMBING:
+                    caller = here
             frame = frame.f_back
         with self.lock:
             self.samples += 1
@@ -70,13 +74,15 @@ class LoopSampler:
                 self.functions[inner[0]] += 1
                 self.lines[f"{inner[0]}:{inner[1]}"] += 1
                 self.tasks[outer[0]] += 1
+                if caller and caller != inner:
+                    self.callers[f"{caller[0]}:{caller[1]} > {inner[0]}"] += 1
             else:
                 self.functions["(outside this package)"] += 1
 
     def snapshot(self, reset=True, top=15):
         with self.lock:
             samples, idle = self.samples, self.idle
-            functions, lines, tasks = self.functions, self.lines, self.tasks
+            functions, lines, tasks, callers = self.functions, self.lines, self.tasks, self.callers
             if reset:
                 self._reset()
 
@@ -94,4 +100,5 @@ class LoopSampler:
             functions=share(functions, top),
             lines=share(lines, top),
             tasks=share(tasks, 10),
+            callers=share(callers, top),
         )

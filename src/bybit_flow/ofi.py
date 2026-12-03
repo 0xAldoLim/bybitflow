@@ -30,15 +30,20 @@ def update_bucket(book, receipt, l1, old_mid, mid, old_micro, micro, changes):
         book.ofi_epoch += 1
     if not book.ofi_buckets or second != book.ofi_buckets[-1]["second_ms"]:
         bid, ask = max(book.bids), min(book.asks)
-        depth = {
-            bps: sum(
-                float(p * q)
-                for levels in (book.bids, book.asks)
-                for p, q in levels.items()
-                if abs(float(p) / mid - 1) <= bps / 10_000
-            )
-            for bps in (5, 10, 25)
-        }
+        # One pass over the book instead of three. The values are collected and added with
+        # sum(), as before: its compensated float addition is part of the published numbers.
+        near = {5: [], 10: [], 25: []}
+        for levels in (book.bids, book.asks):
+            for p, q in levels.items():
+                away = abs(float(p) / mid - 1)
+                if away <= 25 / 10_000:
+                    notional = float(p * q)
+                    near[25].append(notional)
+                    if away <= 10 / 10_000:
+                        near[10].append(notional)
+                        if away <= 5 / 10_000:
+                            near[5].append(notional)
+        depth = {bps: sum(values) for bps, values in near.items()}
         book.ofi_buckets.append(
             dict(
                 second_ms=second,
