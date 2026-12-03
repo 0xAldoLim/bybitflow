@@ -422,22 +422,27 @@ def record_promotion(store, record, now):
     return ident
 
 
+# CROSS JOIN fixes the join order: start from the few hundred opportunities and look their
+# snapshot up by signal. Left to itself SQLite scanned every decision snapshot and re-parsed
+# every opportunity for each one, which held the event loop for half a minute per call.
+RECORDED_LABELS = (
+    "SELECT o.id,o.payload,l.policy,l.available_ms,l.payload,s.payload FROM policy_opportunities o "
+    "CROSS JOIN ml_snapshots s ON s.signal_id=json_extract(o.payload,'$.signal_id') AND s.stage='decision' "
+    "CROSS JOIN ml_labels l ON l.snapshot_id=s.id WHERE l.available_ms<=? AND l.policy IN "
+    "('prints-v1','prints-recovered-v1','monitored-ohlc-v1') AND json_extract(l.payload,'$.complete')=1 "
+    "AND NOT EXISTS(SELECT 1 FROM policy_results r WHERE r.opportunity_id=o.id AND r.policy_id='v22_actual' AND r.provenance="
+    "CASE l.policy WHEN 'prints-v1' THEN 'verified_prints' WHEN 'prints-recovered-v1' THEN 'recovered_prints' ELSE 'monitored_ohlc_proxy' END) "
+    "ORDER BY l.available_ms LIMIT ?"
+)
+
+
 def ingest_recorded_labels(store, now, limit=200):
     """Actual-policy outcomes only. Each methodology remains a separate group.
 
     Prints/proxy labels cannot evaluate alternate targets without their own
     causal replay. Consequently they never populate shadow variant results.
     """
-    rows = store.db.execute(
-        "SELECT o.id,o.payload,l.policy,l.available_ms,l.payload,s.payload FROM policy_opportunities o "
-        "JOIN ml_snapshots s ON s.signal_id=json_extract(o.payload,'$.signal_id') AND s.stage='decision' "
-        "JOIN ml_labels l ON l.snapshot_id=s.id WHERE l.available_ms<=? AND l.policy IN "
-        "('prints-v1','prints-recovered-v1','monitored-ohlc-v1') AND json_extract(l.payload,'$.complete')=1 "
-        "AND NOT EXISTS(SELECT 1 FROM policy_results r WHERE r.opportunity_id=o.id AND r.policy_id='v22_actual' AND r.provenance="
-        "CASE l.policy WHEN 'prints-v1' THEN 'verified_prints' WHEN 'prints-recovered-v1' THEN 'recovered_prints' ELSE 'monitored_ohlc_proxy' END) "
-        "ORDER BY l.available_ms LIMIT ?",
-        (now, limit),
-    ).fetchall()
+    rows = store.db.execute(RECORDED_LABELS, (now, limit)).fetchall()
     count = 0
     with store.db:
         for ident, raw, policy, available, label, snapshot in rows:

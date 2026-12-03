@@ -1,5 +1,13 @@
 # Release notes
 
+## 2.7.4 — A research query no longer freezes the scanner for half a minute
+
+The loop profile showed one statement holding the event loop for about 30
+seconds each time the research loop reached it: the recorded-label ingestion
+joined in an order that scanned every decision snapshot and re-parsed every
+opportunity for each one. With the join order fixed it returns the same rows in
+the same order in about a tenth of a second.
+
 ## 2.7.3 — Order-book features cost a third of what they did
 
 Measured with the loop profile: about a fifth of the scanner's busy time went
