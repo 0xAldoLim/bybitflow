@@ -68,7 +68,7 @@ def main():
             with sqlite3.connect(backup/"research.sqlite") as db:
                 assert db.execute("PRAGMA quick_check").fetchone()[0]=="ok"
                 assert db.execute("SELECT count(*) FROM signals").fetchone()[0]==0
-                assert db.execute("SELECT count(*) FROM migration_registry").fetchone()[0]==13
+                assert db.execute("SELECT count(*) FROM migration_registry").fetchone()[0]==14
             db.close()
             run("create","desk",project_name=restored)
             run("cp",str(backup)+"/.","desk:/app/data",project_name=restored)
