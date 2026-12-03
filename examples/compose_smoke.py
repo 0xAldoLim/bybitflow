@@ -48,7 +48,7 @@ def main():
             run("exec","-T","desk","bybit-flow","doctor","--json","--no-network",project_name=name)
             version=json.loads(run("exec","-T","desk","bybit-flow","version",project_name=name).stdout)
             assert version["deployment"]["git_commit"]=="isolated-smoke"
-            assert version["deployment"]["database"]["level"]=="013"
+            assert version["deployment"]["database"]["level"]=="014"
         try:
             run("build","desk")
             ready(project)
