@@ -102,6 +102,11 @@ class Settings(BaseSettings):
     daily_status: bool = True
     daily_status_hour_utc: int = Field(0, ge=0, le=23)
     alert_blocked_rules: list[str] = Field(default_factory=lambda: ["CORE_INTRADAY|trend_pullback"])
+    # Which markets may be scanned. "btc_beta" (Insilico): Bitcoin plus the symbols that move with it,
+    # measured on a week of hourly returns. "all" keeps every market that passes the liquidity checks.
+    universe: Literal["all", "btc_beta"] = "all"
+    universe_min_beta: float = Field(1.0, ge=0)
+    universe_min_correlation: float = Field(0.6, ge=-1, le=1)
     # Publish, once a minute, which functions the event loop was busy in (operational_health.loop_profile).
     loop_profile: bool = True
     # Insilico: do not open a position just before a session open. 0 turns it off.

@@ -69,6 +69,41 @@ def beta(bars, leader, lookback=100):
     return sum((r[1] - mx) * (r[0] - my) for r in returns) / variance if variance > 0 else None
 
 
+def leader_fit(bars, leader, lookback=168):
+    """(beta, correlation) of this symbol's bar returns against the leader's, or None."""
+    theirs = {b.start: b for b in leader[-lookback - 1 :]}
+    pairs = [(b, theirs[b.start]) for b in bars[-lookback - 1 :] if b.start in theirs]
+    returns = [
+        (b.close / a.close - 1, y.close / x.close - 1)
+        for (a, x), (b, y) in zip(pairs, pairs[1:])
+        if a.close > 0 and x.close > 0 and b.start - a.start == b.interval
+    ]
+    if len(returns) < 100:
+        return None
+    mx, my = mean(r[1] for r in returns), mean(r[0] for r in returns)
+    vx = sum((r[1] - mx) ** 2 for r in returns)
+    vy = sum((r[0] - my) ** 2 for r in returns)
+    if vx <= 0 or vy <= 0:
+        return None
+    covariance = sum((r[1] - mx) * (r[0] - my) for r in returns)
+    return covariance / vx, covariance / (vx * vy) ** 0.5
+
+
+def follows_leader(symbol, bars, leader, min_beta, min_correlation):
+    """Is this symbol leverage on Bitcoin's direction? Returns (admitted, fit).
+
+    "Altcoins are leverage on Bitcoin's direction and their own charts are noise": the
+    universe is Bitcoin plus the symbols whose hourly returns over the last week move with
+    it (correlation) and move at least as far (beta). Too little shared history is a no.
+    """
+    if symbol == LEADER:
+        return True, None
+    fit = leader_fit(bars, leader or [])
+    if fit is None:
+        return False, None
+    return bool(fit[0] >= min_beta and fit[1] >= min_correlation), fit
+
+
 def beta_knife(symbol, bars, leader, long):
     """ "Chart corn, execute on the shitcoin": Bitcoin's knife catch, traded on a high-beta symbol."""
     if symbol == LEADER or not leader or len(leader) < 24 or not bars or leader[-1].end != bars[-1].end:

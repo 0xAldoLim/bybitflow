@@ -229,3 +229,37 @@ def test_trend_qualification_is_remembered_per_exact_bar_sequence(bars, monkeypa
     assert quality_v211.trend_qualification(bars, asof) != first  # Callers get their own copy.
     quality_v211.trend_qualification(bars[:-1], asof)  # A different sequence is computed afresh.
     assert len(calls) > counted
+
+
+def test_universe_admits_bitcoin_and_only_what_moves_with_it():
+    import random
+
+    rng = random.Random(3)
+    moves = [rng.gauss(0, 0.004) for _ in range(200)]
+    volumes = [100.0] * 200
+    leader = path(moves, volumes)
+    levered = path([1.4 * m + rng.gauss(0, 0.001) for m in moves], volumes)
+    muted = path([0.4 * m + rng.gauss(0, 0.0005) for m in moves], volumes)
+    unrelated = path([rng.gauss(0, 0.01) for _ in moves], volumes)
+    admitted, fit = insilico.follows_leader("ALTUSDT", levered, leader, 1.0, 0.6)
+    assert admitted and 1.3 < fit[0] < 1.5 and fit[1] > 0.9
+    assert (
+        insilico.follows_leader("TRXUSDT", muted, leader, 1.0, 0.6)[0] is False
+    )  # Correlated, but no leverage.
+    assert (
+        insilico.follows_leader("PAXGUSDT", unrelated, leader, 1.0, 0.6)[0] is False
+    )  # Big moves of its own.
+    assert insilico.follows_leader("BTCUSDT", leader, leader, 1.0, 0.6) == (True, None)
+    assert insilico.follows_leader("NEWUSDT", levered[-50:], leader, 1.0, 0.6) == (
+        False,
+        None,
+    )  # Too little history.
+    assert insilico.follows_leader("ALTUSDT", levered, None, 1.0, 0.6) == (False, None)
+    assert insilico.follows_leader("TRXUSDT", muted, leader, 0.3, 0.6)[0] is True  # The floors are settings.
+
+
+def test_universe_setting_defaults_to_every_market():
+    from bybit_flow.config import Settings
+
+    cfg = Settings(_env_file=None)
+    assert (cfg.universe, cfg.universe_min_beta, cfg.universe_min_correlation) == ("all", 1.0, 0.6)

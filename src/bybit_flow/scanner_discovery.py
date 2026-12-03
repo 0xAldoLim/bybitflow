@@ -650,6 +650,20 @@ class MarketDiscoveryCoordinator:
                     )
                     if now - execution_bars[-1].end > 960_000 or now - setup_bars[-1].end > 3_660_000:
                         return
+                    fit = None
+                    if leader_bars is not None:
+                        from .insilico import follows_leader
+
+                        operation = "Bitcoin beta qualification"
+                        admitted, fit = follows_leader(
+                            inst.symbol,
+                            setup_bars,
+                            leader_bars,
+                            runtime.settings.universe_min_beta,
+                            runtime.settings.universe_min_correlation,
+                        )
+                        if not admitted:
+                            return
                     operation = "horizon preliminary ranking"
                     pre = horizon_pre_ranks(
                         daily,
@@ -673,6 +687,11 @@ class MarketDiscoveryCoordinator:
                             turnover_7d=turnover,
                             spread_bps=spread,
                             asof=now,
+                            **(
+                                {"btc_beta": round(fit[0], 3), "btc_correlation": round(fit[1], 3)}
+                                if fit
+                                else {}
+                            ),
                             **pre,
                         )
                     )
@@ -695,6 +714,11 @@ class MarketDiscoveryCoordinator:
                     if isinstance(exc, PermissionError):
                         raise
 
+            leader_bars = None
+            if getattr(runtime.settings, "universe", "all") == "btc_beta":
+                from .insilico import LEADER
+
+                leader_bars = await scan_candles(LEADER, "60", now_ms(), 200)
             # Small batches keep admission and stream work ahead of optional discovery.
             for offset in range(0, len(rows), runtime.settings.rest_concurrency):
                 await rest_batch(

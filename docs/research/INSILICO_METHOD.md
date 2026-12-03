@@ -168,6 +168,15 @@ How they read the market:
   liquidity sweep. The two join families need initiative flow, like a trend
   pullback.
 
+From 2.8.0 the universe itself can follow his rule that altcoins are leverage
+on Bitcoin. With `FLOW_UNIVERSE=btc_beta` the scanner admits Bitcoin and only
+the symbols whose hourly returns over the last week have a beta to Bitcoin of
+at least 1.0 and a correlation of at least 0.6
+(`FLOW_UNIVERSE_MIN_BETA`, `FLOW_UNIVERSE_MIN_CORRELATION`). Each admitted
+symbol's two numbers are stored with the watchlist. A symbol with an active
+setup stays monitored until that setup ends. Thinly traded symbols are removed
+by the existing turnover floor, `FLOW_MIN_DAILY_TURNOVER`.
+
 Not built: crowd sentiment. There is no feed of it, and inventing a proxy
 would not be his idea.
 

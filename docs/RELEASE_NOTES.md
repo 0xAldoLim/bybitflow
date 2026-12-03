@@ -1,5 +1,17 @@
 # Release notes
 
+## 2.8.0 — Optional universe: Bitcoin and the symbols that move with it
+
+The owner's experiment from the Insilico material; not validated.
+
+- `FLOW_UNIVERSE=btc_beta` admits Bitcoin plus the symbols whose hourly returns
+  over the last week have a beta to Bitcoin of at least 1.0 and a correlation of
+  at least 0.6. Everything else is left out of the scan, including symbols on
+  the core watchlist. The default, `all`, is unchanged.
+- The two numbers are stored with each watchlist entry (`btc_beta`,
+  `btc_correlation`).
+- Symbols with an active setup stay monitored until it ends.
+
 ## 2.7.5 — Reading the active setups costs a fraction of what it did
 
 With a dozen setups active the loop profile showed the scanner 92% to 96% busy,
