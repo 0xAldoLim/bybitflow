@@ -1,0 +1,94 @@
+"""Where the event loop spends its time, measured from inside the process.
+
+A daemon thread looks at the main thread's stack four times a second and counts which of
+this package's functions it is in. The innermost package function gets the sample (so time
+inside json, decimal or sqlite is charged to the caller that asked for it), and so does the
+outermost one, which names the background task. A stack parked in the selector is idle.
+
+It reads frames only: no tracing hook, no I/O and no effect on scheduling. The monitor loop
+publishes one bounded summary a minute with the operational health sample.
+"""
+
+import os
+import sys
+import threading
+from collections import Counter
+
+IDLE_FUNCTIONS = {"select", "_poll", "poll"}
+
+
+class LoopSampler:
+    def __init__(self, interval=0.25, package=None):
+        self.interval = interval
+        self.package = os.path.normcase(package or os.path.dirname(os.path.abspath(__file__)))
+        self.lock = threading.Lock()
+        self.stop = threading.Event()
+        self.thread = None
+        self.ident = None
+        self._reset()
+
+    def _reset(self):
+        self.samples = self.idle = 0
+        self.functions, self.lines, self.tasks = Counter(), Counter(), Counter()
+
+    def start(self):
+        """Call from the thread that runs the event loop."""
+        if self.thread is None:
+            self.ident = threading.get_ident()
+            self.thread = threading.Thread(target=self._run, name="loop-profile", daemon=True)
+            self.thread.start()
+        return self
+
+    def close(self):
+        self.stop.set()
+
+    def _run(self):
+        while not self.stop.wait(self.interval):
+            frame = sys._current_frames().get(self.ident)
+            if frame is not None:
+                self.record(frame)
+
+    def record(self, frame):
+        idle = frame.f_code.co_name in IDLE_FUNCTIONS
+        inner = outer = None
+        while frame is not None:
+            filename = os.path.normcase(frame.f_code.co_filename)
+            if filename.startswith(self.package):
+                module = os.path.splitext(os.path.basename(filename))[0]
+                here = (f"{module}.{frame.f_code.co_name}", frame.f_lineno)
+                inner = inner or here
+                outer = here
+            frame = frame.f_back
+        with self.lock:
+            self.samples += 1
+            if idle:
+                self.idle += 1
+            elif inner:
+                self.functions[inner[0]] += 1
+                self.lines[f"{inner[0]}:{inner[1]}"] += 1
+                self.tasks[outer[0]] += 1
+            else:
+                self.functions["(outside this package)"] += 1
+
+    def snapshot(self, reset=True, top=15):
+        with self.lock:
+            samples, idle = self.samples, self.idle
+            functions, lines, tasks = self.functions, self.lines, self.tasks
+            if reset:
+                self._reset()
+
+        def share(counter, n):
+            return (
+                [[name, round(count / samples, 4)] for name, count in counter.most_common(n)]
+                if samples
+                else []
+            )
+
+        return dict(
+            samples=samples,
+            interval_ms=int(self.interval * 1000),
+            busy_fraction=round(1 - idle / samples, 4) if samples else None,
+            functions=share(functions, top),
+            lines=share(lines, top),
+            tasks=share(tasks, 10),
+        )

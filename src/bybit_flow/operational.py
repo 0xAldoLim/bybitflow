@@ -311,6 +311,11 @@ async def monitor(runtime):
     stale_since = None
     last_sample = last_storage = last_checkpoint = 0
     lag = 0.0
+    sampler = None
+    if getattr(runtime.settings, "loop_profile", False):
+        from .loop_profile import LoopSampler
+
+        sampler = LoopSampler().start()
     while True:
         expected = loop.time() + 1
         await asyncio.sleep(1)
@@ -350,6 +355,7 @@ async def monitor(runtime):
             **asdict(state),
             sqlite=metrics,
             sqlite_wal_bytes=wal.stat().st_size if wal.exists() else 0,
+            **({"loop_profile": sampler.snapshot()} if sampler else {}),
             recorder_queue_depth=rec.get("queue_depth"),
             recorder_queue_high_water=rec.get("queue_high_watermark"),
             recorder_drops=rec.get("events_dropped"),

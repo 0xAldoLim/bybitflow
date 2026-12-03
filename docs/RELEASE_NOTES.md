@@ -1,5 +1,12 @@
 # Release notes
 
+## 2.7.2 — The scanner reports where its event loop is busy
+
+- `operational_health.loop_profile` now carries, once a minute, the share of
+  time the main loop was busy and the functions and background tasks it was
+  busy in. A side thread reads the main thread's stack four times a second; it
+  installs no tracing hook and does no I/O. `FLOW_LOOP_PROFILE=false` turns it off.
+
 ## 2.7.1 — Candidate generation no longer starves the scan loop
 
 2.7.0 pushed an already full event loop over the edge: scans timed out and the
