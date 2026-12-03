@@ -61,3 +61,23 @@ def test_selector_wait_is_idle_and_foreign_code_is_labelled():
     assert LoopSampler().snapshot() == dict(
         samples=0, interval_ms=250, busy_fraction=None, functions=[], lines=[], tasks=[]
     )
+
+
+def test_sampler_never_keeps_a_frame_alive_after_its_function_returns():
+    import weakref
+
+    class Local:
+        pass
+
+    def work():
+        held = Local()
+        spin(0.003)
+        return weakref.ref(held)
+
+    sampler = LoopSampler(interval=0.001, package=os.path.dirname(os.path.abspath(__file__))).start()
+    try:
+        # A kept frame would keep `held` alive, as it would a database cursor.
+        assert all(work()() is None for _ in range(300))
+        assert sampler.snapshot()["samples"] > 10
+    finally:
+        sampler.close()

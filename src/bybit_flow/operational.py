@@ -316,90 +316,97 @@ async def monitor(runtime):
         from .loop_profile import LoopSampler
 
         sampler = LoopSampler().start()
-    while True:
-        expected = loop.time() + 1
-        await asyncio.sleep(1)
-        lag = max(lag, max(0, (loop.time() - expected) * 1000))
-        now = now_ms()
-        if now - last_sample < MINUTE:
-            continue
-        rec = runtime.recorder.metrics()
-        metrics = runtime.store.db.health.snapshot()
-        busy = metrics.get("sqlite_busy_events", 0)
-        feed = runtime.store.get("runtime_health", {})
-        storage = runtime.store.get("storage_status", {})
-        fraction = storage.get("used_bytes", storage.get("total_bytes", 0)) / max(
-            1, storage.get("budget_bytes", 1)
-        )
-        sample = dict(
-            event_loop_lag_ms=lag,
-            recorder_pressure=runtime.recorder.pressure(),
-            recorder_healthy=runtime.recorder.healthy,
-            sqlite_busy_delta=max(0, busy - previous_busy),
-            rest_backlog=runtime.rest_queue_depth,
-            memory_fraction=memory_pressure(),
-            storage_fraction=fraction,
-            required_feeds_stale=bool(
-                feed.get("active_required_streams_total", 0) > feed.get("active_required_streams_fresh", 0)
-            ),
-        )
-        if sample["memory_fraction"] is None:
-            sample.pop("memory_fraction")
-        observed = 0 <= now - feed.get("at_ms", 0) <= 90_000
-        stale = sample["required_feeds_stale"] if observed else None
-        stale_since = (stale_since or now) if stale is True else None
-        state = classify(sample)
-        wal = runtime.store.root / "research.sqlite-wal"
-        sample.update(
-            at_ms=now,
-            **asdict(state),
-            sqlite=metrics,
-            sqlite_wal_bytes=wal.stat().st_size if wal.exists() else 0,
-            **({"loop_profile": sampler.snapshot()} if sampler else {}),
-            recorder_queue_depth=rec.get("queue_depth"),
-            recorder_queue_high_water=rec.get("queue_high_watermark"),
-            recorder_drops=rec.get("events_dropped"),
-            recorder_overflow=rec.get("overflow_count"),
-            recorder_pending_bytes=runtime.recorder.pending_bytes,
-            recorder_metrics=rec,
-            rest_inflight=runtime.rest_inflight,
-            websocket=runtime.store.get("stream_health", {}),
-            websocket_stale_duration_ms=now - stale_since
-            if stale_since is not None
-            else 0
-            if stale is False
-            else None,
-            websocket_reconnect_count=sum(getattr(runtime.streams, "reconnects", {}).values())
-            + metrics.get("websocket_reconnect_count", 0),
-            scan=runtime.store.get("scanner_performance", {}),
-            training=runtime.store.get("training_telemetry", {}),
-            trainer_cycle=runtime.store.get("trainer_cycle_telemetry", {}),
-            trainer_state=runtime.store.get("ml_worker_state", {}),
-        )
-        # Capacity reporting is hourly operational telemetry, not optional
-        # research. Otherwise sustained pressure leaves a days-old forecast
-        # displayed while storage continues growing. Still defer for recorder
-        # backpressure, and perform the directory scan on the private worker.
-        collect_growth = (
-            now - last_storage >= HOUR and sample["recorder_healthy"] and sample["recorder_pressure"] < 0.5
-        )
-        try:
-            await asyncio.to_thread(
-                persist,
-                runtime.store.root,
-                sample,
-                runtime.settings.max_storage_gb * 1_000_000_000,
-                collect_growth,
-                state.state == "NORMAL" and now - last_checkpoint >= 5 * MINUTE,
+    try:
+        while True:
+            expected = loop.time() + 1
+            await asyncio.sleep(1)
+            lag = max(lag, max(0, (loop.time() - expected) * 1000))
+            now = now_ms()
+            if now - last_sample < MINUTE:
+                continue
+            rec = runtime.recorder.metrics()
+            metrics = runtime.store.db.health.snapshot()
+            busy = metrics.get("sqlite_busy_events", 0)
+            feed = runtime.store.get("runtime_health", {})
+            storage = runtime.store.get("storage_status", {})
+            fraction = storage.get("used_bytes", storage.get("total_bytes", 0)) / max(
+                1, storage.get("budget_bytes", 1)
             )
-            if collect_growth:
-                last_storage = now
-            if sample.get("checkpoint"):
-                last_checkpoint = now
-        except (sqlite3.OperationalError, OSError) as exc:
-            sample["diagnostic_persistence_error"] = type(exc).__name__
-        runtime.store.put("operational_health", sample)
-        previous_busy, last_sample, lag = busy, now, 0.0
+            sample = dict(
+                event_loop_lag_ms=lag,
+                recorder_pressure=runtime.recorder.pressure(),
+                recorder_healthy=runtime.recorder.healthy,
+                sqlite_busy_delta=max(0, busy - previous_busy),
+                rest_backlog=runtime.rest_queue_depth,
+                memory_fraction=memory_pressure(),
+                storage_fraction=fraction,
+                required_feeds_stale=bool(
+                    feed.get("active_required_streams_total", 0)
+                    > feed.get("active_required_streams_fresh", 0)
+                ),
+            )
+            if sample["memory_fraction"] is None:
+                sample.pop("memory_fraction")
+            observed = 0 <= now - feed.get("at_ms", 0) <= 90_000
+            stale = sample["required_feeds_stale"] if observed else None
+            stale_since = (stale_since or now) if stale is True else None
+            state = classify(sample)
+            wal = runtime.store.root / "research.sqlite-wal"
+            sample.update(
+                at_ms=now,
+                **asdict(state),
+                sqlite=metrics,
+                sqlite_wal_bytes=wal.stat().st_size if wal.exists() else 0,
+                **({"loop_profile": sampler.snapshot()} if sampler else {}),
+                recorder_queue_depth=rec.get("queue_depth"),
+                recorder_queue_high_water=rec.get("queue_high_watermark"),
+                recorder_drops=rec.get("events_dropped"),
+                recorder_overflow=rec.get("overflow_count"),
+                recorder_pending_bytes=runtime.recorder.pending_bytes,
+                recorder_metrics=rec,
+                rest_inflight=runtime.rest_inflight,
+                websocket=runtime.store.get("stream_health", {}),
+                websocket_stale_duration_ms=now - stale_since
+                if stale_since is not None
+                else 0
+                if stale is False
+                else None,
+                websocket_reconnect_count=sum(getattr(runtime.streams, "reconnects", {}).values())
+                + metrics.get("websocket_reconnect_count", 0),
+                scan=runtime.store.get("scanner_performance", {}),
+                training=runtime.store.get("training_telemetry", {}),
+                trainer_cycle=runtime.store.get("trainer_cycle_telemetry", {}),
+                trainer_state=runtime.store.get("ml_worker_state", {}),
+            )
+            # Capacity reporting is hourly operational telemetry, not optional
+            # research. Otherwise sustained pressure leaves a days-old forecast
+            # displayed while storage continues growing. Still defer for recorder
+            # backpressure, and perform the directory scan on the private worker.
+            collect_growth = (
+                now - last_storage >= HOUR
+                and sample["recorder_healthy"]
+                and sample["recorder_pressure"] < 0.5
+            )
+            try:
+                await asyncio.to_thread(
+                    persist,
+                    runtime.store.root,
+                    sample,
+                    runtime.settings.max_storage_gb * 1_000_000_000,
+                    collect_growth,
+                    state.state == "NORMAL" and now - last_checkpoint >= 5 * MINUTE,
+                )
+                if collect_growth:
+                    last_storage = now
+                if sample.get("checkpoint"):
+                    last_checkpoint = now
+            except (sqlite3.OperationalError, OSError) as exc:
+                sample["diagnostic_persistence_error"] = type(exc).__name__
+            runtime.store.put("operational_health", sample)
+            previous_busy, last_sample, lag = busy, now, 0.0
+    finally:
+        if sampler:
+            sampler.close()
 
 
 def warnings(store, now, outlook=None):

@@ -5,7 +5,7 @@ this package's functions it is in. The innermost package function gets the sampl
 inside json, decimal or sqlite is charged to the caller that asked for it), and so does the
 outermost one, which names the background task. A stack parked in the selector is idle.
 
-It reads frames only: no tracing hook, no I/O and no effect on scheduling. The monitor loop
+It reads frames only and keeps none: no tracing hook, no I/O and no effect on scheduling. The monitor loop
 publishes one bounded summary a minute with the operational health sample.
 """
 
@@ -44,11 +44,14 @@ class LoopSampler:
 
     def _run(self):
         while not self.stop.wait(self.interval):
-            frame = sys._current_frames().get(self.ident)
-            if frame is not None:
-                self.record(frame)
+            # No name may keep the frame across the wait: a held frame keeps its locals alive,
+            # and a live SQLite cursor in them makes the next commit fail. record() walks its
+            # own argument to None before it returns.
+            self.record(sys._current_frames().get(self.ident))
 
     def record(self, frame):
+        if frame is None:
+            return
         idle = frame.f_code.co_name in IDLE_FUNCTIONS
         inner = outer = None
         while frame is not None:
