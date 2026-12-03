@@ -1,5 +1,16 @@
 # Release notes
 
+## 2.7.5 — Reading the active setups costs a fraction of what it did
+
+With a dozen setups active the loop profile showed the scanner 92% to 96% busy,
+a fifth of it decoding the same setups from JSON several times a second.
+
+- The list of active setups is still read from the table on every call, but a
+  payload whose text has not changed is rebuilt from a compact copy instead of
+  being parsed again. Callers get equal, independent objects.
+- The Discord outbox gains an index on the setup id (migration 014). Saving a
+  setup looked its first alert up by scanning the whole outbox.
+
 ## 2.7.4 — A research query no longer freezes the scanner for half a minute
 
 The loop profile showed one statement holding the event loop for about 30

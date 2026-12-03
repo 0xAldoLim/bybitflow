@@ -298,14 +298,34 @@ class Store:
         return result
 
     def active_signals(self, limit=-1):
-        return [
-            json.loads(r[0])
-            for r in self.db.execute(
-                "SELECT payload FROM signals WHERE state NOT IN ('INVALIDATED','EXPIRED','RESOLVED') "
-                "ORDER BY CASE WHEN state='ALERTED' THEN 0 ELSE 1 END, created_ms DESC LIMIT ?",
-                (limit,),
-            )
-        ]
+        """Active setups, decoded. Always read from the table; only the decoding is reused.
+
+        A setup's payload is about 100 KB of JSON and a dozen loops ask for the list several
+        times a second. A payload whose text was seen on the previous call is rebuilt from a
+        marshalled copy, which gives equal, freshly built objects at a fraction of the cost.
+        Callers may change what they receive without affecting anyone else.
+        """
+        import marshal
+
+        known, seen, out = getattr(self, "_active_decoded", {}), {}, []
+        for (text,) in self.db.execute(
+            "SELECT payload FROM signals WHERE state NOT IN ('INVALIDATED','EXPIRED','RESOLVED') "
+            "ORDER BY CASE WHEN state='ALERTED' THEN 0 ELSE 1 END, created_ms DESC LIMIT ?",
+            (limit,),
+        ):
+            packed = known.get(text)
+            if packed is None:
+                value = json.loads(text)
+                try:
+                    packed = marshal.dumps(value)
+                except ValueError:  # Not marshallable: decode it the slow way every time.
+                    packed = b""
+            else:
+                value = marshal.loads(packed) if packed else json.loads(text)
+            seen[text] = packed
+            out.append(value)
+        self._active_decoded = seen
+        return out
 
     def rows(self, table, limit=200):
         if table not in {"journal", "experiments", "segments", "facts"}:

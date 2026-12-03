@@ -58,6 +58,12 @@ CREATE INDEX IF NOT EXISTS ml_pending_recording_symbols ON ml_snapshots(
  decision_ms,id,json_extract(payload,'$.signal.symbol')) WHERE stage='decision';
 """
 
+# Every setup save asks whether its first alert was delivered; without this the whole
+# outbox was scanned each time.
+OUTBOX_SIGNAL_SQL = """
+CREATE INDEX IF NOT EXISTS outbox_signal ON outbox(signal_id,status);
+"""
+
 RECORDING_SYMBOL_PROJECTION_SQL = """
 CREATE TABLE IF NOT EXISTS ml_recording_symbols(
  snapshot_id TEXT PRIMARY KEY,stage TEXT NOT NULL,decision_ms INTEGER NOT NULL,symbol);
@@ -112,6 +118,10 @@ def reliability_schema(store):
 
 def recording_symbol_index(store):
     store.db.execute(RECORDING_SYMBOL_SQL)
+
+
+def outbox_signal_index(store):
+    store.db.execute(OUTBOX_SIGNAL_SQL)
 
 
 def recording_symbol_projection(store):
@@ -173,6 +183,7 @@ def registry():
             repeatable=False,
             sql="\n".join(raw_retirement.GUARD_SQL),
         ),
+        Migration("014", "outbox-signal-index", outbox_signal_index, repeatable=False, sql=OUTBOX_SIGNAL_SQL),
     )
 
 
