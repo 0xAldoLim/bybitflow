@@ -118,10 +118,9 @@ says one-minute candles and volume are enough to see it.
 | Anomalies only | Scores every candidate on eleven components |
 | No signals; discretion is the edge | Fully mechanical alerts |
 
-The earlier audits measured the consequences of that gap without naming it: the
-flow reading BybitFlow rewards leans the wrong way, and the one that matches his
-definition of absorption leans the right way
-(`docs/audits/2026-11-28-recorded-readings.md`).
+A study of BybitFlow's own recorded readings measured the consequence of that
+gap: the flow reading it rewards leans the wrong way, and the one that matches
+his definition of absorption leans the right way.
 
 ## What runs live (an experiment, not a validated edge)
 

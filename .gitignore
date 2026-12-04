@@ -6,15 +6,10 @@ __pycache__/
 .ruff_cache/
 *.egg-info/
 data/
-analysis/audit/*.json
 analysis/backtest/
 dist/
 build/
 
 compose.override.yaml
-analysis/audit/*.jsonl
-analysis/audit/*.err
-analysis/audit/*.txt
-analysis/audit/*.log
 analysis/insilico/*.json
 analysis/ticks/

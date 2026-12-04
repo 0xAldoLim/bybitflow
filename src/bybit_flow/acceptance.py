@@ -863,7 +863,7 @@ def rule_evidence(signal, report=None):
 def forward_hypotheses(signal, at_ms=None):
     """Pre-registered tags, recorded on each alert and never used to decide delivery.
 
-    The recorded-readings study (docs/audits/2026-11-28-recorded-readings.md)
+    A study of the recorded flow readings
     found no reading that passed, and three with a consistent lean. They are
     fixed here so that live alerts can confirm or refute them over time:
     defended absorption on the trade's side, aggressive flow that is not already

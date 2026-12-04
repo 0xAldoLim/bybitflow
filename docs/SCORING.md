@@ -51,7 +51,6 @@ Existing v2 `candidate-v20` plans use `bybitflow-v2-evidence-1`. The v2.1
 plans use `bybitflow-v21-evidence-1` with the same weights, weakest-dimension
 penalty and confidence cap. The versioned path component uses observed volume
 concentration and obstacle strength instead of counting barrier references.
-See [v2.1 definitions and audit limits](V21_RESEARCH_AUDIT.md).
 
 | Dimension | Weighted contribution | Evidence |
 |---|---:|---|
@@ -167,9 +166,8 @@ reserve once; prints outcomes use their existing simulated fills/fees/funding.
 Neither constitutes verified account costs.
 
 No reclaim-delay, pullback-ordinal, compression, relative-volume, markout or
-liquidity-subtype score points are added. The
-[v2.1.1 ledger](V211_HYPOTHESES.md) identifies production rules and research
-variants. There is no automated strategy retuning or promotion.
+liquidity-subtype score points are added. There is no automated strategy
+retuning or promotion.
 
 Opportunity priority ranks discovery candidates and is separate from quality.
 V8 production-gate readiness/rejections are also separate from the quality score;

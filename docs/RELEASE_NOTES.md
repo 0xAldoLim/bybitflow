@@ -205,7 +205,7 @@ a quiet day from an outage.
 
 - A study of every stored decision found no recorded order-flow, book or
   derivatives reading that predicts outcomes under a held-out test. See
-  [recorded readings](audits/2026-11-28-recorded-readings.md).
+  recorded readings.
 - Three readings that lean consistently are recorded on each delivered alert as
   pre-registered tags and reported by `bybit-flow scorecard`. They never affect
   delivery.
@@ -266,12 +266,12 @@ a quiet day from an outage.
   (`FLOW_ML_GENERATION_SNAPSHOTS=false`). They were about 80 KB per candidate
   and had no reader.
 - A replay harness runs the production entry rules over a year of public
-  candles. The [scoring review](audits/2026-11-27-scoring-review.md) reports the
+  candles. The scoring review reports the
   result and what to change.
 
 ## 2.3.0 — alerts no longer depend on recording; delivery follows the grade
 
-Based on the [independent audit of 2026-11-27](audits/2026-11-27-independent-audit.md).
+Based on the independent audit of 2026-11-27.
 
 - **Raw recording is best effort.** A full storage budget, queue overflow or
   writer error drops the affected raw rows as explicit coverage gaps. Scanning,
@@ -328,7 +328,7 @@ Based on the [independent audit of 2026-11-27](audits/2026-11-27-independent-aud
 - Optional existing-container login startup, isolated fill-journal review and
   SQLite backup-copy integrity verification. No additional collection pipeline.
 
-See [operating readiness](OPERATING_READINESS.md). Strategy, scoring, Discord
+See operating readiness. Strategy, scoring, Discord
 qualification and model promotion rules remain unchanged.
 
 ## 2.2.3 — evidence power (research only)
@@ -413,7 +413,7 @@ ML stays `candidate-v20` with unchanged source-specific 500-outcome/sequence
 minimums and authority. Fixed forward exit research remains outside primary ML.
 These are research-grounded assumptions, not validated profitability.
 See [v2.2 definitions and limitations](V22_SETUP_QUALITY.md).
-The [verification record](V22_VERIFICATION.md) reports an unfavorable partial
+The verification record reports an unfavorable partial
 selection replay and missing historical inputs; this release makes no measured
 profitability claim.
 
@@ -424,7 +424,7 @@ location, confirmed mechanism, after-cost trade offer, and an evidence-confidenc
 cap. This is a versioned research rubric, not a measured improvement in returns.
 Existing setups keep their original plans, scores, deadlines, source, and lifecycle.
 Historical learning records and models remain available under their stored schema.
-See the [score guide](SCORING.md) and [v1 comparison](v2/BYBITFLOW_V1_TO_V2_GAP_ANALYSIS.md).
+See the [score guide](SCORING.md) and v1 comparison.
 
 Version 2.1 introduced frozen pre-trigger references, two-close breakout acceptance,
 range reclaim checks, persistent context for pullbacks, executable entry-quality
@@ -485,7 +485,7 @@ opportunities are counted uniquely in the audit, with separate sole/shared reaso
 groups and leave-one-filter-out diagnostics. Shared groups must not be added as
 independent avoided losses. Cost stress and candle-close markouts are hypothetical
 research measurements; unsupported execution or extrema remain unknown. See the
-[hypothesis ledger](V211_HYPOTHESES.md).
+hypothesis ledger.
 
 Inspect delivered outcomes and filter counterfactuals with:
 
@@ -496,7 +496,7 @@ docker compose exec desk bybit-flow research trade-quality --days 30 --source bi
 
 The bounded audit separates prints and monitored OHLC outcomes, reports missing
 measurements as unknown, and does not treat candle touches as verified account
-fills. [The v2.1 audit](V21_RESEARCH_AUDIT.md) describes evidence, limits,
+fills. The v2.1 audit describes evidence, limits,
 policy definitions and changes. These rules have no demonstrated post-change edge.
 
 ## Primary outcome recovery

@@ -127,7 +127,7 @@ docker compose exec desk bybit-flow doctor
 ## Documentation
 
 - [Operator guide](docs/USER_RUNBOOK.md): configuration, recovery and troubleshooting
-- [Feature status](docs/STATUS.md): what is supported and what is still research
+- [Acceptance test](docs/ACCEPTANCE.md): which entry rules are proven, and how that is tested
 - [Scoring](docs/SCORING.md) and [machine-learning research](docs/ML_RESEARCH.md)
 - [Operations](docs/OPERATIONS.md) and [deployment](docs/DEPLOYMENT.md)
 - [Architecture](docs/SELF_HOSTED_ORDERFLOW.md) and [exchange adapters](docs/MULTI_EXCHANGE.md)
