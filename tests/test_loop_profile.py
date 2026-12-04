@@ -60,7 +60,14 @@ def test_selector_wait_is_idle_and_foreign_code_is_labelled():
     assert got["tasks"] == [["operational.monitor", round(1 / 3, 4)]]
     assert got["callers"] == [["operational.monitor:7 > storage.offer", round(1 / 3, 4)]]
     assert LoopSampler().snapshot() == dict(
-        samples=0, interval_ms=250, busy_fraction=None, functions=[], lines=[], tasks=[], callers=[]
+        samples=0,
+        interval_ms=250,
+        busy_fraction=None,
+        functions=[],
+        lines=[],
+        tasks=[],
+        callers=[],
+        background=[],
     )
 
 
@@ -82,3 +89,21 @@ def test_sampler_never_keeps_a_frame_alive_after_its_function_returns():
         assert sampler.snapshot()["samples"] > 10
     finally:
         sampler.close()
+
+
+def test_busy_background_threads_are_named_and_waiting_ones_are_not():
+    import threading
+
+    stop = threading.Event()
+    worker = threading.Thread(target=lambda: [spin(0.01) for _ in iter(stop.is_set, True)], daemon=True)
+    waiter = threading.Thread(target=stop.wait, daemon=True)
+    sampler = LoopSampler(interval=0.01, package=os.path.dirname(os.path.abspath(__file__))).start()
+    try:
+        worker.start(), waiter.start()
+        time.sleep(0.4)
+        got = sampler.snapshot()
+    finally:
+        stop.set()
+        sampler.close()
+    assert got["background"] and got["background"][0][0].startswith("test_loop_profile.spin:")
+    assert all("wait" not in name for name, _ in got["background"])

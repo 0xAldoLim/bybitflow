@@ -15,6 +15,18 @@ import threading
 from collections import Counter
 
 IDLE_FUNCTIONS = {"select", "_poll", "poll"}
+# A background thread parked in one of these is waiting for work, not doing it.
+WAITING_FUNCTIONS = IDLE_FUNCTIONS | {
+    "wait",
+    "get",
+    "acquire",
+    "sleep",
+    "_worker",
+    "recv",
+    "accept",
+    "read",
+    "_recv_bytes",
+}
 # Shared plumbing says little on its own; for these the sample also names who called.
 PLUMBING = {"db_runtime", "storage"}
 
@@ -32,6 +44,7 @@ class LoopSampler:
     def _reset(self):
         self.samples = self.idle = 0
         self.functions, self.lines, self.tasks, self.callers = Counter(), Counter(), Counter(), Counter()
+        self.others = Counter()
 
     def start(self):
         """Call from the thread that runs the event loop."""
@@ -49,7 +62,28 @@ class LoopSampler:
             # No name may keep the frame across the wait: a held frame keeps its locals alive,
             # and a live SQLite cursor in them makes the next commit fail. record() walks its
             # own argument to None before it returns.
-            self.record(sys._current_frames().get(self.ident))
+            frames = sys._current_frames()
+            self.record(frames.get(self.ident))
+            own = threading.get_ident()
+            for ident in list(frames):
+                if ident not in (self.ident, own):
+                    self.record_other(frames.pop(ident))
+            del frames
+
+    def record_other(self, frame):
+        """Background threads: which package function a busy one is in. Waiting is not counted."""
+        if frame is None or frame.f_code.co_name in WAITING_FUNCTIONS:
+            return
+        inner = outside = None
+        while frame is not None:
+            filename = os.path.normcase(frame.f_code.co_filename)
+            if inner is None and filename.startswith(self.package):
+                module = os.path.splitext(os.path.basename(filename))[0]
+                inner = f"{module}.{frame.f_code.co_name}:{frame.f_lineno}"
+            outside = outside or f"{os.path.basename(filename)}:{frame.f_code.co_name}"
+            frame = frame.f_back
+        with self.lock:
+            self.others[inner or f"({outside})"] += 1
 
     def record(self, frame):
         if frame is None:
@@ -83,6 +117,7 @@ class LoopSampler:
         with self.lock:
             samples, idle = self.samples, self.idle
             functions, lines, tasks, callers = self.functions, self.lines, self.tasks, self.callers
+            others = self.others
             if reset:
                 self._reset()
 
@@ -101,4 +136,5 @@ class LoopSampler:
             lines=share(lines, top),
             tasks=share(tasks, 10),
             callers=share(callers, top),
+            background=share(others, top),
         )
