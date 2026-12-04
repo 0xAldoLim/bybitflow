@@ -158,7 +158,8 @@ def storage_status(store, settings):
     retention = store.get("recording_retention", {})
     from .recording_maintenance import inventory_status, planning
 
-    plan = planning(store, settings, now)
+    # Estimates for the dashboard: no checksum pass over the archive. Cleanups verify.
+    plan = planning(store, settings, now, verify_originals=False)
     estimated = dict(
         protected_active_bytes=plan["class_bytes"].get("PROTECTED_ACTIVE_SETUP", 0),
         protected_unresolved_ml_bytes=plan["class_bytes"].get("PROTECTED_UNRESOLVED_PRIMARY_ML", 0),

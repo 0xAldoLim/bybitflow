@@ -460,3 +460,36 @@ def test_unresolved_ml_outcomes_stop_pinning_raw_when_ml_is_off(settings, signal
     store.signal(signal.model_copy(update={"id": "live", "state": "CONFIRMED"}))
     assert "active setup" in kinds()
     store.close()
+
+
+def test_storage_status_estimates_without_reading_the_archive_and_cleanup_still_verifies(
+    settings, monkeypatch
+):
+    from bybit_flow import recording_maintenance
+
+    store = Store(settings.data_dir)
+    recorder = Recorder(store, settings)
+    recorder.flush(
+        [
+            dict(
+                source="control/subscribed",
+                symbol="ALL",
+                event_ms=1000,
+                receipt_ms=1000,
+                schema_version=1,
+                complete=True,
+                payload='{"symbols":["TESTUSDT"]}',
+            )
+        ]
+    )
+    read = []
+    real = recording_maintenance.originals
+    monkeypatch.setattr(recording_maintenance, "originals", lambda *a: read.append(1) or real(*a))
+    status = storage_status(store, settings)
+    assert read == [] and status["raw_bytes"] > 0
+    plan = recording_maintenance.planning(store, settings, 10 * 3_600_000)
+    assert read == [1] and len(plan["items"]) == 1  # A plan that can be executed checks the hash.
+    estimate = recording_maintenance.planning(store, settings, 10 * 3_600_000, verify_originals=False)
+    assert estimate["items"][0]["classes"] == plan["items"][0]["classes"]
+    assert estimate["class_bytes"] == plan["class_bytes"]
+    store.close()

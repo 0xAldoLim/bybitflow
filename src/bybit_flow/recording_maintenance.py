@@ -344,7 +344,13 @@ def verify_ml(before, after):
                 raise RuntimeError(f"Cleanup immutable {field} verification FAILED: " + key)
 
 
-def planning(store, settings, now=None, force=False, max_reclaim_bytes=None):
+def planning(store, settings, now=None, force=False, max_reclaim_bytes=None, verify_originals=True):
+    """Classify every recorded segment for cleanup.
+
+    A plan that will be executed reads each original and checks its hash and manifest.
+    `verify_originals=False` is for size estimates only: it checks that the files exist
+    and reads none of them, so a periodic status does not re-read the whole archive.
+    """
     from .retention import protection_ranges
 
     migrate(store)
@@ -390,7 +396,12 @@ def planning(store, settings, now=None, force=False, max_reclaim_bytes=None):
         referenced.update(str(p) for p in files)
         raw_error = None
         try:
-            if not originals(store, m):
+            present = (
+                originals(store, m)
+                if verify_originals
+                else files[0].is_file() and path.with_name(ident + ".manifest.json").is_file()
+            )
+            if not present:
                 raise FileNotFoundError("Original raw or sidecar missing")
         except Exception as exc:
             raw_error = record_failure(

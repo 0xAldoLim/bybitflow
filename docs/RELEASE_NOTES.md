@@ -1,5 +1,16 @@
 # Release notes
 
+## 2.8.1 — Storage status no longer re-reads the whole archive
+
+- Every five minutes the storage status rebuilt the cleanup plan, which read and
+  checksummed every raw recording to produce size estimates. That kept a second
+  thread at about half a core. The status now checks that the files exist and
+  reads none of them. Cleanups still verify every hash and manifest before they
+  delete anything.
+- The loop profile also names busy background threads.
+- Audit reports, verification write-ups and one-off analysis scripts are removed
+  from the repository.
+
 ## 2.8.0 — Optional universe: Bitcoin and the symbols that move with it
 
 The owner's experiment from the Insilico material; not validated.
