@@ -20,6 +20,19 @@ REASONS = {
     "KILL_ZONE_QUIET": "found in the quiet hour before a session open",
     "RULE_NOT_ACCEPTED": "rule not accepted",
     "DUPLICATE_PLAN_SUPPRESSED": "duplicate of a setup already sent",
+    "REDUNDANT_OPPORTUNITY": "overlapping a higher-ranked setup",
+    "SHADOW_ONLY_HORIZON": "extended swing, tracked but never sent",
+    "RESEARCH_ALERTS_OFF": "research alerts turned off",
+    "NO_VALIDATED_MODEL": "no validated model for validated-only alerts",
+    "SYMBOL_COOLDOWN": "symbol alerted too recently",
+    "ENDED_BEFORE_SEND": "setup ended before it could be sent",
+    "ENTRY_WINDOW_EXPIRED": "entry window over before sending",
+    "ENTRY_WINDOW_TOO_SHORT": "too little entry time left to send",
+    "OPPOSING_VISIBLE_SETUP": "opposite of a setup already sent",
+    "MACRO_PAUSED": "paused around a macro event",
+    "LIVE_CHECK_FAILED": "failed the live market check before sending",
+    "DISCORD_RATE_LIMITED": "discord asked to wait (rate limit)",
+    "DISCORD_REJECTED": "refused by discord",
 }
 
 

@@ -1,6 +1,7 @@
 """Compact public v2.2 setup explanation. No second headline or probability."""
 
 from datetime import UTC, datetime
+from decimal import ROUND_FLOOR, Decimal
 
 from .setup_common import number
 
@@ -27,7 +28,47 @@ def band(value):
     )
 
 
-def embed(signal, dashboard_url):
+def base_unit(symbol):
+    for quote in ("USDT", "USDC", "USD"):
+        if symbol.endswith(quote) and len(symbol) > len(quote):
+            return symbol.removesuffix(quote)
+    return "units"
+
+
+def floor_significant(value, digits=4):
+    """Round down to a few significant digits, so the shown size never exceeds the risk."""
+    places = digits - 1 - value.adjusted()
+    return value.quantize(Decimal(1).scaleb(-places), rounding=ROUND_FLOOR)
+
+
+def risk_lines(signal, risk_usd=0):
+    """Stop and TP1 distance on the published plan and, when a dollar risk is set, the
+    size that loses that amount at the stop. Display arithmetic only; no gate uses it."""
+    try:
+        entry, stop, tp1 = (Decimal(str(float(v))) for v in (signal.entry, signal.stop, signal.tp1))
+        budget = Decimal(str(float(risk_usd or 0)))
+    except (TypeError, ValueError, ArithmeticError):
+        return []
+    if not all(v.is_finite() for v in (entry, stop, tp1, budget)) or entry <= 0 or entry == stop:
+        return []
+    sign = 1 if signal.direction == "LONG" else -1
+    distance = abs(entry - stop)
+    lines = [
+        f"Risk {100 * distance / entry:.2f}% · Target {100 * sign * (tp1 - entry) / entry:+.2f}% from entry"
+    ]
+    if budget > 0:
+        quantity = floor_significant(budget / distance)
+        if quantity > 0:
+            notional = quantity * entry
+            lines.append(
+                f"Size for ${float(budget):,g} risk: {quantity.normalize():,f} {base_unit(signal.symbol)} "
+                f"(≈ ${notional:,.{0 if notional >= 100 else 2}f} notional). "
+                "Arithmetic on the planned stop, before fees and slippage."
+            )
+    return lines
+
+
+def embed(signal, dashboard_url, risk_usd=0):
     s, e = signal, signal.evidence
     v = e.get("v22") or {}
     snap = e.get("delivery_execution_snapshot") or {}
@@ -70,7 +111,8 @@ def embed(signal, dashboard_url):
         f"stop/noise {numeric(stop.get('stop_noise_ratio'), suffix='×')} · "
         f"target/setup ATR {numeric(reach.get('target_setup_atr'), suffix='×')}\n"
         f"Entry until <t:{min(s.expires_ms, s.trigger_expires_ms or s.expires_ms) // 1000}:t> · "
-        f"tracking until <t:{(s.holding_deadline_ms or s.expires_ms) // 1000}:f>",
+        f"tracking until <t:{(s.holding_deadline_ms or s.expires_ms) // 1000}:f>"
+        + "".join("\n" + line for line in risk_lines(s, risk_usd)),
     )
     evidence = v.get("evidence", {}).get("components", {})
     tradeability = v.get("tradeability", {}).get("components", {})

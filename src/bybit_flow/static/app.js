@@ -134,6 +134,41 @@ function signalTable(rows) {
         "No setup currently meets the data, confirmation, and risk requirements.",
       );
 }
+const WINDOWS = [7, 30, 90, 365];
+const signedR = (n, digits = 2) =>
+  n == null || !Number.isFinite(Number(n)) ? "—" :
+    `<span${n < 0 ? ' class="red"' : ""}>${n > 0 ? "+" : ""}${Number(n).toFixed(digits)}R</span>`;
+const percent = (n, digits = 0) =>
+  n == null || !Number.isFinite(Number(n)) ? "—" : `${(100 * n).toFixed(digits)}%`;
+function scoreTable(heading, rows, total) {
+  const columns = ["Delivered", "Entered", "Target", "Stop", "Expired", "Net R est.", "Average net R est."];
+  const line = (label, r, cls = "") =>
+    `<tr${cls ? ` class="${cls}"` : ""}><td>${escape(label)}</td>${[r.delivered, r.entered, r.target, r.stop, r.expired]
+      .map((v) => `<td class="num">${number(v, 0)}</td>`).join("")}<td class="num">${signedR(r.net_r_estimate_total)}</td><td class="num">${signedR(r.net_r_estimate_average, 3)}</td></tr>`;
+  return `<div class="table-scroll"><table class="scorecard"><thead><tr><th>${escape(heading)}</th>${columns.map((c) => `<th class="num">${escape(c)}</th>`).join("")}</tr></thead><tbody>${total ? line("All delivered", total, "total") : ""}${rows.map(([label, r]) => line(label, r)).join("")}</tbody></table></div>`;
+}
+function ruleTable(comparison) {
+  const columns = ["Live delivered", "Target", "Stop", "Expired", "Live target rate", "Replay n", "Replay +1R before -1R", "Replay verdict"];
+  return `<div class="table-scroll"><table class="scorecard"><thead><tr><th>Rule</th>${columns.map((c) => `<th class="num">${escape(c)}</th>`).join("")}</tr></thead><tbody>${Object.entries(comparison).map(([rule, { live, replay }]) =>
+    `<tr><td>${escape(rule)}</td>${[live.delivered, live.target, live.stop, live.expired].map((v) => `<td class="num">${number(v, 0)}</td>`).join("")}<td class="num">${percent(live.target_rate_of_resolved)}</td><td class="num">${replay.n == null ? "—" : number(replay.n, 0)}</td><td class="num">${percent(replay.hit_rate, 1)}</td><td class="num">${escape(replay.verdict || "NOT_EVALUATED")}</td></tr>`).join("")}</tbody></table></div>`;
+}
+function deliveredView(card, days) {
+  const picker = `<p class="window-select">${WINDOWS.map((d) => d === days ? `<strong>${d} days</strong>` : `<a href="#delivered/${d}">${d} days</a>`).join("")}</p>`;
+  const head = `<p class="basis">${escape(card.basis)}</p>${picker}`;
+  const accepted = card.acceptance?.available
+    ? card.acceptance.accepted.length
+      ? `Accepted by the acceptance test: ${card.acceptance.accepted.join(", ")}. The figures below remain descriptive only.`
+      : "No rule is accepted by the acceptance test; these figures are descriptive only."
+    : "Acceptance report unavailable; no rule can be described as accepted.";
+  if (!card.all.delivered)
+    return panel("Delivered alerts", head + empty("No delivered alerts in this window", "Only setups whose initial Discord alert has a sent receipt are counted."), `Last ${days} days`);
+  const rows = (group) => Object.entries(card[group] || {});
+  return panel("Delivered alerts", head + `<p>${escape(accepted)}</p>` + scoreTable("Totals", [], card.all) + `<p class="muted">${escape(card.net_r_note)}</p>`, `Last ${days} days`) +
+    panel("By family", scoreTable("Family", rows("by_family"))) +
+    panel("By grade", scoreTable("Grade", rows("by_tier"))) +
+    panel("By symbol", scoreTable("Symbol", rows("by_symbol"))) +
+    panel("Live record beside the acceptance replay", `<p class="muted">${escape(card.rule_comparison_note)}</p>` + ruleTable(card.rule_comparison || {}), "Different definitions · not comparable rates");
+}
 function setupAssessment(s, research) {
   const e = s.evidence || {}, v = e.v22;
   if (!v) return "";
@@ -290,6 +325,7 @@ async function render(background = false) {
     titles.ml = "ML Research";
     titles.exchanges = "Public exchange health";
     titles.flow = "Native order flow / DOM";
+    titles.delivered = "Delivered alerts";
     $("#title").textContent = titles[page] || "Market overview";
     let body = "";
     if (page === "overview") {
@@ -324,6 +360,10 @@ async function render(background = false) {
       const funnel = await api("funnel");
       const { transport_health, ...initialDelivery } = delivery;
       body = funnelPanel(funnel) + panel("Real signal delivery", table(["Initial cards sent", "Duplicate alerts suppressed", "Uncertain delivery", "Rejected / rate-limited"], [[number(initialDelivery.sent, 0), number(initialDelivery.duplicate_suppressed, 0), number(initialDelivery.uncertain, 0), number(initialDelivery.rejected, 0)]]) + `<details><summary>Delivery receipts and latest signal</summary>${json(initialDelivery)}</details>`, "Initial cards only; excludes tests and lifecycle updates") + panel("Discord transport history", `<details><summary>Inspect connectivity and delivery checks</summary>${json(transport_health)}</details>`, "Latest writes and read-only connectivity checks; neither a successful edit nor a GET confirms an earlier uncertain card") + panel("Lifecycle journal", signalTable(data.signals), "Research alerts; no order execution");
+    }
+    else if (page === "delivered") {
+      const days = WINDOWS.includes(Number(id)) ? Number(id) : 30;
+      body = deliveredView(await api("scorecard?days=" + days), days);
     }
     else if (page === "ml") {
       const ml = await api("ml"),

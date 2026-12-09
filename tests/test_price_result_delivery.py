@@ -269,14 +269,19 @@ async def test_live_short_target_reaches_durable_discord_worker(settings, signal
     assert saved["evidence"]["primary_outcome"] == "TARGET"
     assert saved["evidence"]["terminal_event"]["effective_ms"] == 3000
     assert not store.active_signals()
-    calls = []
+    calls, titles = [], []
 
     def transport(request):
         calls.append(request.method)
+        if request.method == "POST":
+            titles.append(json.loads(request.content)["embeds"][0]["title"])
         return httpx.Response(200, json={"id": "result"})
 
     await Notifier(settings, store, httpx.MockTransport(transport)).retry_terminals()
-    assert calls == ["PATCH", "POST"]
+    # The live trade at 100 printed in the entry zone after the alert: the entry
+    # follow-up goes out first, then the price result.
+    assert calls == ["PATCH", "POST", "POST"]
+    assert titles[0].startswith("ENTRY ZONE REACHED") and titles[1].startswith("TP1 REACHED")
     store.close()
 
 

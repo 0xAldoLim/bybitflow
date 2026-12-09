@@ -1,5 +1,37 @@
 # Release notes
 
+## 2.9.0 — Risk on the card, follow-up messages, weekly digest, health alert
+
+Alerts:
+
+- Each new setup shows the stop and target distance from entry in percent. With
+  `FLOW_ALERT_RISK_USD` set, it also shows the position size that loses that amount
+  at the stop. This is arithmetic on the published plan, before fees and slippage.
+- A delivered setup gets two short follow-up messages: one when a public trade first
+  prints in the entry zone, and one saying how it ended. Edits to the original card do
+  not notify in Discord; these do. A setup whose entry was never reached is reported
+  as such, not as a loss. `FLOW_ALERT_FOLLOWUPS=false` turns them off.
+- Follow-ups are sent only for setups whose first alert was delivered, once each, to
+  the same channel, without a ping.
+- Every reason a confirmed setup was not sent is now recorded and counted in the daily
+  status, with the grade taking precedence over the quiet window.
+
+Operations:
+
+- `bybit-flow scorecard` counts delivered alerts only and adds an estimated net R
+  after assumed costs, a breakdown by symbol, and each rule's live record next to its
+  acceptance replay figure. The two use different definitions and are labelled so.
+- The dashboard has a Delivered alerts panel, served by `/api/scorecard`.
+- A weekly digest of delivered alerts goes to the monitoring channel
+  (`FLOW_WEEKLY_DIGEST`, `FLOW_WEEKLY_DIGEST_WEEKDAY_UTC`).
+- A health message goes to the monitoring channel when no scan has succeeded for 20
+  minutes, required feeds have been stale for 5 minutes, or a background task keeps
+  failing for 5 minutes, and another when it has been clear for 5 minutes. One
+  message per episode (`FLOW_HEALTH_ALERTS`).
+
+All figures are from public prices with assumed costs. They are not fills and not a
+validation of any rule.
+
 ## 2.8.4 — Session opens follow local time; gap fill sees the whole of yesterday
 
 - The quiet window before a session open used fixed UTC times, which are the summer

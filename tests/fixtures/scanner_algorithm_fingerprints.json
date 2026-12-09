@@ -16,7 +16,7 @@
   "scanner_discovery.scan_once": "0c65e8947098a493d9a5f54eb0697ba9cbd135d1d35e5845b2ddff74b45fc0d9",
   "scanner_discovery.scan_loop": "e6b0eae8a79908a31818a699861b5aa11021443ad43fd66cf484c1c09b86186b",
   "scanner_lifecycle.monitor_alerted": "831f12390bb64886e01ad3089f56d177fb516fb28e34a3a35530ebffa8309dc8",
-  "scanner_lifecycle.health_loop": "f30f35a6253f53b1e20f03dc7fef565a9c01f01e274159150a914b18fea63828",
+  "scanner_lifecycle.health_loop": "12e2b91d684dc8e523974ae394d0a81ee7e43465242bf6d8022714274d07292c",
   "scanner_maintenance.storage_loop": "5c27cc9a41feb84d67f26935e451c045a1526095d057dc02af294083bf4b2d6c",
   "scanner_market_data.select_source": "8b4768ac2e326f137b7e132fe294d365710cfb5716ce72e7c9cd6e5f8847b98b",
   "scanner_market_data.cached_candles": "529cc345a4cfd9ddef21baf734e6284f535494ac64ceccd45737667918793542",

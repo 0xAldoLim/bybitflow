@@ -91,16 +91,28 @@ class Settings(BaseSettings):
     # off: ignore the acceptance report. report: show each rule's proven record on
     # the alert. enforce: deliver only rules the acceptance test ACCEPTED.
     acceptance_gate: Literal["off", "report", "enforce"] = "report"
-    # Rules never delivered to Discord, as HORIZON|family. The default entry was
-    # wrong-sided on three independent symbol sets (docs/ACCEPTANCE.md). Blocked
-    # setups are still generated, tracked and shown on the dashboard.
     # Ping on each new setup so Discord notifies you: empty (no ping), everyone, here,
     # user:<id> or role:<id>. Follow-up messages never ping.
     alert_mention: str = ""
+    # Dollars you risk per trade. When set, each alert shows the position size that loses
+    # this amount at the stop. Arithmetic on the published plan only; 0 leaves it out.
+    alert_risk_usd: float = Field(0, ge=0)
+    # Short follow-up messages for a delivered setup: when price first trades in the entry
+    # zone, and how it ended. Edits to the original card do not notify; these do.
+    alert_followups: bool = True
+    # One message a week to the monitoring channel: delivered alerts and how they ended.
+    weekly_digest: bool = True
+    weekly_digest_weekday_utc: int = Field(0, ge=0, le=6)  # 0 is Monday.
+    # A message to the monitoring channel when scanning stalls or required feeds go stale,
+    # and one when it recovers. One message per episode.
+    health_alerts: bool = True
     # One status message a day to the monitoring channel: what was evaluated, sent
     # and held back. If it stops arriving, the system is down.
     daily_status: bool = True
     daily_status_hour_utc: int = Field(0, ge=0, le=23)
+    # Rules never delivered to Discord, as HORIZON|family. The default entry was
+    # wrong-sided on three independent symbol sets (docs/ACCEPTANCE.md). Blocked
+    # setups are still generated, tracked and shown on the dashboard.
     alert_blocked_rules: list[str] = Field(default_factory=lambda: ["CORE_INTRADAY|trend_pullback"])
     # Which markets may be scanned. "btc_beta" (Insilico): Bitcoin plus the symbols that move with it,
     # measured on a week of hourly returns. "all" keeps every market that passes the liquidity checks.

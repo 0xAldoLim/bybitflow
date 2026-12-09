@@ -10,6 +10,7 @@ from typing import Any, Protocol
 
 from .features import candle_features
 from .fundamentals import facts_asof
+from .health_alert import evaluate as evaluate_health_alert
 from .horizons import DURATIONS
 from .models import Signal
 from .orderflow import footprint
@@ -347,4 +348,5 @@ class LifecycleCoordinator:
                             error_type=type(exc).__name__,
                         ),
                     )
+            await evaluate_health_alert(runtime)
             await asyncio.sleep(15)

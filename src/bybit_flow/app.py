@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
@@ -281,6 +281,16 @@ def create_app(settings=None):
         return await asyncio.to_thread(
             read_report, settings.data_dir, lambda reader: report(reader, now_ms())
         )
+
+    @app.get("/api/scorecard")
+    async def scorecard_report(days: int = Query(30, ge=1, le=365)):
+        from .scorecard import scorecard
+
+        since = now_ms() - days * 86_400_000
+        result = await asyncio.to_thread(
+            read_report, settings.data_dir, lambda reader: scorecard(reader, since)
+        )
+        return result | dict(days=days)
 
     @app.get("/api/operations")
     async def operations_report():

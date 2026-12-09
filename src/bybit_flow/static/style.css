@@ -31,3 +31,16 @@ aside{display:flex;flex-direction:column;height:100dvh;overflow:hidden}
 @media(max-width:650px){aside{display:block;height:auto;overflow:visible}nav{overflow-x:auto;overflow-y:visible}.sidebar-bottom{display:none}.notice{margin-bottom:16px}.metric{padding:13px}.header-right{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.header-right time,#refresh{margin-top:0}#refresh-state{min-height:0}.warning-summary>summary{line-height:1.7}}
 
 .sidebar-bottom small{display:block}
+
+/* Delivered alerts: right-aligned tabular figures, a quiet row highlight like the navigation. */
+.basis{margin:-8px 0 14px;font-size:12px;color:var(--muted)}
+.window-select{display:flex;gap:4px;margin:0 0 18px;font-size:12px}
+.window-select a,.window-select strong{padding:4px 10px;border-radius:4px;border:1px solid transparent}
+.window-select a{color:var(--muted);text-decoration:none;transition:background-color .15s ease,color .15s ease}
+.window-select a:hover{background:#1b252d;color:var(--green)}
+.window-select strong{font-weight:500;color:var(--green);background:#16221f;border-color:#31413e}
+.scorecard th.num,.scorecard td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.scorecard tbody tr{transition:background-color .15s ease}
+.scorecard tbody tr:hover{background:#151c25}
+.scorecard tbody tr:hover td:first-child{color:var(--green)}
+.scorecard tr.total td{font-weight:550}

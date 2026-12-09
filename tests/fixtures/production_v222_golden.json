@@ -27,7 +27,7 @@
       {
        "inline": false,
        "name": "Trade plan",
-       "value": "Net reward:risk 2.65R \u00b7 stop/noise 2.01\u00d7 \u00b7 target/setup ATR 2.99\u00d7\nEntry until <t:1000:t> \u00b7 tracking until <t:14520:f>"
+       "value": "Net reward:risk 2.65R \u00b7 stop/noise 2.01\u00d7 \u00b7 target/setup ATR 2.99\u00d7\nEntry until <t:1000:t> \u00b7 tracking until <t:14520:f>\nRisk 2.00% \u00b7 Target +6.00% from entry"
       },
       {
        "inline": false,
@@ -373,7 +373,7 @@
       {
        "inline": false,
        "name": "Trade plan",
-       "value": "Net reward:risk 2.65R \u00b7 stop/noise 2.01\u00d7 \u00b7 target/setup ATR 2.99\u00d7\nEntry until <t:1000:t> \u00b7 tracking until <t:14520:f>"
+       "value": "Net reward:risk 2.65R \u00b7 stop/noise 2.01\u00d7 \u00b7 target/setup ATR 2.99\u00d7\nEntry until <t:1000:t> \u00b7 tracking until <t:14520:f>\nRisk 2.00% \u00b7 Target +6.00% from entry"
       },
       {
        "inline": false,

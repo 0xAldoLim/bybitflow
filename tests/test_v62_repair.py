@@ -70,7 +70,11 @@ async def test_transient_stop_wick_and_durable_terminal(settings, signal, failur
         store.db.execute("UPDATE terminal_events SET next_ms=0")
     await notifier.retry_terminals()
     await notifier.retry_terminals()
-    assert [r.method for r in attempts] == ["PATCH", "PATCH", "POST"]
+    # The trade at 100 printed in the entry zone after the alert: the entry follow-up
+    # precedes the unchanged stop price result.
+    assert [r.method for r in attempts] == ["PATCH", "PATCH", "POST", "POST"]
+    titles = [json.loads(r.content)["embeds"][0]["title"] for r in attempts[2:]]
+    assert titles[0].startswith("ENTRY ZONE REACHED") and titles[1].startswith("STOP REACHED")
     card = json.loads(attempts[1].content)["embeds"][0]
     assert "Updated original card" in card["description"]
     assert "First posted <t:0:f>" in card["description"]

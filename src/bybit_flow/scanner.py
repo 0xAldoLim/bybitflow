@@ -523,6 +523,9 @@ class Scanner:
         from .daily_status import loop as daily_status_loop
 
         start_task("daily_status", lambda: daily_status_loop(self))
+        from .weekly_digest import loop as weekly_digest_loop
+
+        start_task("weekly_digest", lambda: weekly_digest_loop(self))
         start_task("clock_discipline", self.clock_discipline_loop)
         start_task("post_terminal", self.research_loop)
         start_task("v8_context_ev", self.context_ev_loop)

@@ -1,4 +1,5 @@
 import asyncio
+import contextvars
 import json
 import math
 import sqlite3
@@ -15,6 +16,32 @@ INITIAL_REQUEST_TIMEOUT = 15
 RATE_LIMITED = "blocked:rate-limited"
 SUPPRESSED = "duplicate-plan-suppressed"
 FINAL_COMMIT_ATTEMPTS = 5
+# Pause between consecutive card edits and follow-up posts within one worker pass. Discord
+# allows about 5 webhook requests per 2 s, and a 429 on a follow-up is final.
+FOLLOWUP_SPACING_SECONDS = 0.5
+# Requests made so far in the current terminal/follow-up pass; None outside a pass, so
+# initials and other tasks are never paced.
+PASS_REQUESTS = contextvars.ContextVar("bybitflow_followup_pass", default=None)
+
+
+def worker_pass():
+    """Start a pacing scope unless one is already open. Returns a token to reset, or None."""
+    return PASS_REQUESTS.set([0]) if PASS_REQUESTS.get() is None else None
+
+
+def end_worker_pass(token):
+    if token is not None:
+        PASS_REQUESTS.reset(token)
+
+
+async def pace():
+    """Before an HTTP request in a worker pass: wait only if one already went out."""
+    sent = PASS_REQUESTS.get()
+    if sent is None:
+        return
+    if sent[0]:
+        await asyncio.sleep(FOLLOWUP_SPACING_SECONDS)
+    sent[0] += 1
 
 
 def retry_after_seconds(response):
@@ -55,7 +82,41 @@ def price_result(signal):
     return None
 
 
-def embed(signal, dashboard_url):
+# Delivery results for a confirmed new setup that mean it was not posted, by daily-status
+# reason. "dry-run" (no webhook), "uncertain" (possibly visible) and "already-attempted"
+# are not holds.
+NOT_SENT = {
+    "blocked:REDUNDANT_OPPORTUNITY": "REDUNDANT_OPPORTUNITY",
+    "shadow-only horizon": "SHADOW_ONLY_HORIZON",
+    "disabled": "RESEARCH_ALERTS_OFF",
+    "blocked: no validated deployment model": "NO_VALIDATED_MODEL",
+    "cooldown": "SYMBOL_COOLDOWN",
+    "terminal-setup": "ENDED_BEFORE_SEND",
+    "blocked:no-active-setup": "ENDED_BEFORE_SEND",
+    "blocked:entry-window-expired": "ENTRY_WINDOW_EXPIRED",
+    "blocked:entry-window-too-short": "ENTRY_WINDOW_TOO_SHORT",
+    "blocked:opposing-visible-active-setup": "OPPOSING_VISIBLE_SETUP",
+    "macro-paused": "MACRO_PAUSED",
+    RATE_LIMITED: "DISCORD_RATE_LIMITED",
+    "rejected": "DISCORD_REJECTED",
+    SUPPRESSED: "DUPLICATE_PLAN_SUPPRESSED",
+}
+
+
+def not_sent_reason(status):
+    """Daily-status reason for an initial that was not posted, or None if it is not a hold."""
+    from .daily_status import REASONS
+
+    if status in NOT_SENT:
+        return NOT_SENT[status]
+    if not status.startswith("blocked:"):
+        return None
+    code = status.removeprefix("blocked:")
+    # The remaining blocks come from the last-mile v2.2 live check before dispatch.
+    return code if code in REASONS else "LIVE_CHECK_FAILED"
+
+
+def embed(signal, dashboard_url, risk_usd=0):
 
     s = signal
 
@@ -72,7 +133,7 @@ def embed(signal, dashboard_url):
         if enabled(s):
             from .setup_presentation import embed as setup_embed
 
-            return setup_embed(s, dashboard_url)
+            return setup_embed(s, dashboard_url, risk_usd)
 
     status = {
         "CONFIRMED": "NEW SETUP",
@@ -187,6 +248,10 @@ def embed(signal, dashboard_url):
 
         if s.risk.get("net_rr") is not None:
             summary += f"\nNet reward:risk {s.risk['net_rr']:.2f}R to TP1"
+
+        from .setup_presentation import risk_lines
+
+        summary += "".join("\n" + line for line in risk_lines(s, risk_usd))
 
         field("Setup", summary)
         v2 = s.evidence.get("v2", {})
@@ -358,7 +423,7 @@ def embed(signal, dashboard_url):
     }
 
 
-def related_embed(signal, primary, relation, dashboard_url, cluster_id):
+def related_embed(signal, primary, relation, dashboard_url, cluster_id, risk_usd=0):
     """One setup-card layout; relationship changes presentation, never either plan."""
 
     category = {
@@ -367,7 +432,7 @@ def related_embed(signal, primary, relation, dashboard_url, cluster_id):
         "CONFLICTING_HORIZON": "Conflicting horizon",
     }[relation]
 
-    payload = embed(signal, dashboard_url)
+    payload = embed(signal, dashboard_url, risk_usd)
 
     card = payload["embeds"][0]
 
@@ -408,6 +473,95 @@ def related_embed(signal, primary, relation, dashboard_url, cluster_id):
     card["footer"]["text"] = f"New setup {signal.id} · {cluster_id}"
 
     return payload
+
+
+def followup(signal, dashboard_url, title, description, fields, color):
+    """A short notifying follow-up for a delivered setup. Never pings."""
+    return {
+        "allowed_mentions": {"parse": []},
+        "embeds": [
+            {
+                "title": f"{title} · {signal.symbol} {signal.direction}",
+                "description": description,
+                "url": f"{dashboard_url.rstrip('/')}/#signal/{signal.id}",
+                "color": color,
+                "timestamp": iso(now_ms()),
+                "fields": [dict(name=n, value=str(v)[:850], inline=False) for n, v in fields],
+                "footer": {"text": f"{signal.id} · Update only · no account position or fill is assumed"},
+            }
+        ],
+    }
+
+
+def plan_line(s):
+    return f"Entry {s.entry:g} · zone {s.zone[0]:g}–{s.zone[1]:g}\nStop {s.stop:g} · TP1 {s.tp1:g}"
+
+
+def entry_message(signal, dashboard_url):
+    s, e = signal, signal.evidence
+    price = e.get("observed_entry_price")
+    printed = f"printed at {price:g}" if isinstance(price, (int, float)) else "printed"
+    deadline = min(s.expires_ms, s.trigger_expires_ms or s.expires_ms)
+    return followup(
+        s,
+        dashboard_url,
+        "ENTRY ZONE REACHED",
+        f"Price reached the entry zone: a public trade {printed} inside it on {s.source.capitalize()} "
+        f"at <t:{e['observed_entry_ms'] // 1000}:T>. This is a public trade print, not a fill.",
+        [("Plan", plan_line(s)), ("Entry window", f"Entry valid until <t:{deadline // 1000}:t>")],
+        0x4CC9A4 if s.direction == "LONG" else 0xEF7F86,
+    )
+
+
+def result_message(signal, dashboard_url):
+    """Every terminal ending without a clean target or stop price result."""
+    s = signal
+    entered = s.evidence.get("observed_entry_ms") is not None
+    reason = str(s.coverage.get("terminal_reason") or s.invalidation or "").rstrip(".")
+    if reason.replace("_", "").isupper():
+        reason = reason.replace("_", " ").capitalize()
+    reason = reason or "No reason recorded"
+    if s.state == "EXPIRED" and not entered:
+        title, color = "ENTRY NOT REACHED", 0xE6A23C
+        text = "The entry window ended without a public trade in the entry zone. The entry was never reached."
+    elif s.state == "EXPIRED":
+        title, color = "TRACKING ENDED", 0xE6A23C
+        text = "The tracking period ended after price reached the entry zone."
+        mark = s.evidence.get("expiry_mark")
+        if mark and mark.get("estimated_net_r") is not None:
+            text += (
+                f"\nEstimated {mark['estimated_net_r']:+.2f}R ({mark['estimated_net_pct']:+.2f}%) at the last "
+                f"observed price {mark['mark_price']:g}. An estimate from public prices after assumed costs, "
+                "not an account result."
+            )
+        elif mark:
+            text += (
+                f"\nPrice moved {mark['gross_pct']:+.2f}% from entry to the last observed price "
+                f"{mark['mark_price']:g}; costs unavailable. An estimate from public prices, not an account result."
+            )
+        else:
+            text += "\nNo reliable price near the deadline was available; the result is unknown."
+    elif not entered and (
+        s.coverage.get("terminal_reason") == "PLANNED_STOP_CROSSED"
+        or s.evidence.get("primary_outcome") == "STOP"
+    ):
+        # A stop crossing without a clean price result (for example recovered from
+        # candles). Not a withdrawal: say what was observed and nothing more.
+        title, color = "SETUP CLOSED", 0x8B949E
+        text = "The planned stop was crossed before price reached the entry zone; no entry was observed."
+    elif s.state == "INVALIDATED" and not entered:
+        title, color = "SETUP WITHDRAWN", 0x8B949E
+        text = f"Withdrawn before price reached the entry zone: {reason}. The entry was never reached, so this is not a loss."
+    elif not entered:
+        title, color = "SETUP CLOSED", 0x8B949E
+        text = f"Tracking ended before price reached the entry zone: {reason}. The entry was never reached."
+    else:
+        title, color = "SETUP CLOSED", 0x8B949E
+        text = (
+            f"Tracking ended after price reached the entry zone: {reason}. The public price path gave no clean "
+            "target or stop result; profit or loss is not established."
+        )
+    return followup(s, dashboard_url, "RESULT · " + title, text, [("Original plan", plan_line(s))], color)
 
 
 class Notifier:
@@ -457,6 +611,19 @@ class Notifier:
         tier = tier if tier in TIERS else "F"
         return TIERS.index(tier) <= TIERS.index(minimum)
 
+    def graded(self, signal):
+        """The setup as the minimum-tier check will see it, without changing the setup."""
+        if (
+            getattr(self.settings, "grade_source", "setup_score") != "outcome"
+            or "outcome_grade" in signal.evidence
+        ):
+            return signal
+        from .acceptance import outcome_grade
+
+        return signal.model_copy(
+            update=dict(evidence=signal.evidence | dict(outcome_grade=outcome_grade(signal)))
+        )
+
     def attach_proof(self, signal):
         """Record what this setup's rule has demonstrated; frozen with the alert."""
         from .acceptance import forward_hypotheses, outcome_grade, rule_evidence
@@ -498,7 +665,38 @@ class Notifier:
             payload["content"], payload["allowed_mentions"] = content, allowed
         return payload
 
+    @property
+    def risk_usd(self):
+        return getattr(self.settings, "alert_risk_usd", 0)
+
+    def note_outcome(self, signal, status):
+        """Record why a confirmed new setup was not sent; forget a hold once it is sent."""
+        from .daily_status import BLOCKS
+
+        try:
+            code = None if status == "sent" else not_sent_reason(status)
+            if status != "sent" and not code:
+                return
+            blocks = self.store.get(BLOCKS, {})
+            noted = (blocks.get(signal.id) or [None])[0]
+            # A setup that was held (live check, rate limit) but then sent is no longer held.
+            # Discord's rate limit is only provisional: the later outcome is the reason.
+            if noted and (status == "sent" or (noted == "DISCORD_RATE_LIMITED" and code != noted)):
+                del blocks[signal.id]
+                self.store.put(BLOCKS, blocks)
+            if code:
+                self.note_block(signal, code)
+        except sqlite3.OperationalError:
+            # A diagnostic record; a busy database must not turn a delivery result into an error.
+            pass
+
     async def send_research(self, signal, update=False):
+        status = await self.send_research_card(signal, update)
+        if not update and not signal.synthetic:
+            self.note_outcome(signal, status)
+        return status
+
+    async def send_research_card(self, signal, update=False):
 
         channel = (
             "validated"
@@ -540,7 +738,12 @@ class Notifier:
                 # open arrives, because the hold is durable for this setup.
                 if not held:
                     self.store.put(hold, now_ms())
-                self.note_block(signal, "KILL_ZONE_QUIET")
+                # A setup below the minimum grade would not have been sent outside the
+                # window either: the grade is the reason recorded. The hold is unchanged.
+                self.note_block(
+                    signal,
+                    "KILL_ZONE_QUIET" if self.meets_min_tier(self.graded(signal)) else "BELOW_MIN_ALERT_TIER",
+                )
                 return "blocked:KILL_ZONE_QUIET"
 
         gate = getattr(self.settings, "acceptance_gate", "off")
@@ -593,7 +796,7 @@ class Notifier:
         if update and self.store.db.execute("SELECT 1 FROM outbox WHERE key=?", (key,)).fetchone():
             return "already-attempted"
 
-        payload = embed(signal, self.settings.dashboard_url)
+        payload = embed(signal, self.settings.dashboard_url, self.risk_usd)
 
         if not update:
             return await self.deliver_initial(key, signal, payload, secret)
@@ -603,14 +806,39 @@ class Notifier:
     async def terminal_loop(self):
         import asyncio
 
-        while True:
+        from .db_runtime import busy
+
+        def record(key, exc):
             try:
-                await self.retry_terminals()
-            except Exception as exc:
-                self.store.put("terminal_delivery_error", dict(at_ms=now_ms(), error_type=type(exc).__name__))
+                self.store.put(key, dict(at_ms=now_ms(), error_type=type(exc).__name__))
+            except sqlite3.OperationalError as write_error:
+                if not busy(write_error):
+                    raise  # Only a busy database is tolerated; it must not stop terminal delivery.
+
+        while True:
+            token = worker_pass()  # One pacing scope for both halves of the pass.
+            try:
+                try:
+                    await self.retry_terminals()
+                except Exception as exc:
+                    record("terminal_delivery_error", exc)
+                try:
+                    # Follow-ups run here, never inside the lifecycle tick.
+                    await self.send_entry_followups()
+                except Exception as exc:
+                    record("followup_delivery_error", exc)
+            finally:
+                end_worker_pass(token)
             await asyncio.sleep(5)
 
     async def retry_terminals(self):
+        token = worker_pass()
+        try:
+            await self.retry_terminal_events()
+        finally:
+            end_worker_pass(token)
+
+    async def retry_terminal_events(self):
         from .models import Signal
 
         rows = self.store.db.execute(
@@ -661,6 +889,7 @@ class Notifier:
                     async with httpx.AsyncClient(timeout=15, transport=self.transport) as client:
                         from .db_runtime import measure_await
 
+                        await pace()
                         response = await measure_await(
                             self.store,
                             client.patch(
@@ -703,32 +932,155 @@ class Notifier:
             if status == "sent":
                 self.store.put("last_terminal_delivery_ms", now_ms())
 
+    def followup_destination(self, signal_id):
+        """(channel, webhook) of the setup's own visible initial, or (None, block status)."""
+        channel = next(
+            (c for c in ("research", "validated") if self.was_initially_delivered(signal_id, c)), None
+        )
+        if channel is None:
+            return None, "blocked:no-visible-initial"
+        secret = self.settings.research_webhook.get_secret_value()
+        if not secret:
+            return None, "dry-run"
+        delivery = self.store.get(f"discord_initial_delivery:{channel}:{signal_id}", {})
+        original_webhook_id = delivery.get("webhook_id") or self.store.get(
+            f"discord_initial_webhook_id:{signal_id}"
+        )
+        path = urlparse(secret).path.split("/")
+        if not original_webhook_id or len(path) <= 3 or original_webhook_id != path[3]:
+            return None, "blocked:no-visible-initial"
+        return channel, secret
+
     async def send_price_result(self, signal):
+        """One notifying result message per delivered setup: the price-result card for a clean
+        target or stop, otherwise (with follow-ups on) a short result for any other ending."""
         from .models import Signal
 
         saved = self.store.db.execute("SELECT payload FROM signals WHERE id=?", (signal.id,)).fetchone()
         if not saved:
             return "blocked:no-price-result"
         signal = Signal.model_validate_json(saved[0])
-        if not price_result(signal):
+        result = price_result(signal)
+        if not result and not (
+            getattr(self.settings, "alert_followups", False)
+            and signal.state in {"INVALIDATED", "EXPIRED", "RESOLVED"}
+        ):
             return "blocked:no-price-result"
-        channel = next(
-            (c for c in ("research", "validated") if self.was_initially_delivered(signal.id, c)), None
-        )
+        if self.store.db.execute(
+            "SELECT 1 FROM outbox WHERE signal_id=? AND (key LIKE '%:result' OR key LIKE '%:price-result')",
+            (signal.id,),
+        ).fetchone():
+            # One result per setup, whichever kind was attempted first. A retry after a crash
+            # must not reclassify the same ending and post a second result message.
+            return "already-attempted"
+        channel, secret = self.followup_destination(signal.id)
         if channel is None:
+            return secret
+        # Terminal ordering: a pending entry message goes out before any result.
+        await self.send_entry_reached(signal)
+        if result:
+            payload = embed(signal, self.settings.dashboard_url)
+            return await self.deliver(f"{channel}:{signal.id}:price-result", signal.id, payload, secret)
+        payload = result_message(signal, self.settings.dashboard_url)
+        return await self.deliver(f"{channel}:{signal.id}:result", signal.id, payload, secret)
+
+    async def send_entry_reached(self, signal):
+        """Once per delivered setup: price first printed in the entry zone after the alert."""
+        if not getattr(self.settings, "alert_followups", False):
+            return "disabled"
+        evidence = signal.evidence
+        at = evidence.get("observed_entry_ms")
+        if at is None or evidence.get("observed_entry_method") != "LIVE_EXECUTED_TRADE":
+            return "blocked:no-observed-entry"
+        rows = self.store.db.execute(
+            "SELECT key,status,updated_ms FROM outbox WHERE signal_id=?", (signal.id,)
+        ).fetchall()
+        kinds = {key.rsplit(":", 1)[-1] for key, _, _ in rows}
+        if "entered" in kinds:
+            return "already-attempted"
+        if kinds & {"result", "price-result"}:
+            return "blocked:result-already-sent"
+        delivered = [
+            updated for key, status, updated in rows if key.endswith(":initial") and status == "sent"
+        ]
+        if not delivered:
             return "blocked:no-visible-initial"
+        # The cut-off is the initial's outbox commit time, written after Discord answered.
+        # A print in the zone while that POST was in flight therefore gets no entry
+        # message; accepted, since the card had just been posted at that price.
+        if at < min(delivered):
+            # Price was already in the zone when the alert went out; the card says so.
+            return "blocked:entry-before-alert"
+        channel, secret = self.followup_destination(signal.id)
+        if channel is None:
+            if secret == "blocked:no-visible-initial" and self.never_visible(signal.id):
+                # Final: no later configuration can make this initial visible. Record it under
+                # the entry key (never posted) so later passes stop considering this setup.
+                initial = next(k for k, status, _ in rows if k.endswith(":initial") and status == "sent")
+                with self.store.db:
+                    self.store.db.execute(
+                        "INSERT OR IGNORE INTO outbox VALUES(?,?,?,?,?,?)",
+                        (
+                            f"{initial.split(':', 1)[0]}:{signal.id}:entered",
+                            signal.id,
+                            secret,
+                            "{}",
+                            None,
+                            now_ms(),
+                        ),
+                    )
+            return secret
+        payload = entry_message(signal, self.settings.dashboard_url)
+        return await self.deliver(f"{channel}:{signal.id}:entered", signal.id, payload, secret)
+
+    def never_visible(self, signal_id):
+        """True when every sent initial lacks a Discord message id or a recorded destination.
+        Both are committed together with the 'sent' status and never added later. A
+        destination that differs from the current webhook is not final: it can be restored."""
+        for key, message_id in self.store.db.execute(
+            "SELECT key,message_id FROM outbox WHERE signal_id=? AND key LIKE '%:initial' AND status='sent'",
+            (signal_id,),
+        ).fetchall():
+            delivery = self.store.get(f"discord_initial_delivery:{key.split(':', 1)[0]}:{signal_id}", {})
+            if message_id and (
+                delivery.get("webhook_id") or self.store.get(f"discord_initial_webhook_id:{signal_id}")
+            ):
+                return False
+        return True
+
+    async def send_entry_followups(self):
+        """Entry messages for delivered setups that are still open. Bounded per pass."""
+        from .models import Signal
+
         secret = self.settings.research_webhook.get_secret_value()
-        if not secret:
-            return "dry-run"
-        delivery = self.store.get(f"discord_initial_delivery:{channel}:{signal.id}", {})
-        original_webhook_id = delivery.get("webhook_id") or self.store.get(
-            f"discord_initial_webhook_id:{signal.id}"
-        )
         path = urlparse(secret).path.split("/")
-        if not original_webhook_id or len(path) <= 3 or original_webhook_id != path[3]:
-            return "blocked:no-visible-initial"
-        payload = embed(signal, self.settings.dashboard_url)
-        return await self.deliver(f"{channel}:{signal.id}:price-result", signal.id, payload, secret)
+        if not getattr(self.settings, "alert_followups", False) or len(path) <= 3:
+            return  # Off, or no webhook configured: nothing could be sent.
+        # Setups whose initial went to a different (retired) webhook are left out without
+        # touching the database: that refusal clears if the webhook is restored.
+        rows = self.store.db.execute(
+            "SELECT s.payload FROM signals s WHERE s.state NOT IN ('INVALIDATED','EXPIRED','RESOLVED') "
+            "AND json_extract(s.payload,'$.evidence.observed_entry_method')='LIVE_EXECUTED_TRADE' "
+            "AND json_extract(s.payload,'$.evidence.observed_entry_ms')>=(SELECT min(o.updated_ms) "
+            "FROM outbox o WHERE o.signal_id=s.id AND o.status='sent' AND o.key LIKE '%:initial') "
+            "AND NOT EXISTS (SELECT 1 FROM outbox f WHERE f.signal_id=s.id AND (f.key LIKE '%:entered' "
+            "OR f.key LIKE '%:result' OR f.key LIKE '%:price-result')) "
+            "AND coalesce("
+            "(SELECT json_extract(k.payload,'$.webhook_id') FROM kv k "
+            "WHERE k.key='discord_initial_delivery:research:'||s.id),"
+            "(SELECT json_extract(k.payload,'$.webhook_id') FROM kv k "
+            "WHERE k.key='discord_initial_delivery:validated:'||s.id),"
+            "(SELECT json_extract(k.payload,'$') FROM kv k WHERE k.key='discord_initial_webhook_id:'||s.id),"
+            "?1)=?1 "
+            "ORDER BY s.created_ms,s.id LIMIT 20",
+            (path[3],),
+        ).fetchall()
+        token = worker_pass()
+        try:
+            for (raw,) in rows:
+                await self.send_entry_reached(Signal.model_validate_json(raw))
+        finally:
+            end_worker_pass(token)
 
     def opposing_visible_setup(self, plan):
         """Presentation guard only: every original plan stays independently monitored."""
@@ -872,7 +1224,7 @@ class Notifier:
 
         if primary is not None:
             payload = related_embed(
-                signal, primary, relation, self.settings.dashboard_url, claimed["cluster_id"]
+                signal, primary, relation, self.settings.dashboard_url, claimed["cluster_id"], self.risk_usd
             )
         payload = self.initial_card(signal, payload)
 
@@ -881,10 +1233,15 @@ class Notifier:
                 return self.initial_card(
                     signal,
                     related_embed(
-                        signal, primary, relation, self.settings.dashboard_url, claimed["cluster_id"]
+                        signal,
+                        primary,
+                        relation,
+                        self.settings.dashboard_url,
+                        claimed["cluster_id"],
+                        self.risk_usd,
                     ),
                 )
-            return self.initial_card(signal, embed(signal, self.settings.dashboard_url))
+            return self.initial_card(signal, embed(signal, self.settings.dashboard_url, self.risk_usd))
 
         status = await self.deliver(
             key,
@@ -1088,6 +1445,8 @@ class Notifier:
                         status = blocked
                         transport_detail["category"] = "BLOCKED"
                     else:
+                        if not real_initial:
+                            await pace()  # Only inside a terminal/follow-up worker pass.
                         http_attempted = True
                         # HTTPX's timeout is per phase. Bound the full request.
                         async with asyncio.timeout(INITIAL_REQUEST_TIMEOUT if real_initial else None):
@@ -1262,7 +1621,7 @@ class Notifier:
         if monitoring_event:
             key = f"validated:{signal.id}:monitoring:{monitoring_event}:{signal.coverage.get('pause_since_ms', 0)}"
 
-        payload = embed(signal, self.settings.dashboard_url)
+        payload = embed(signal, self.settings.dashboard_url, self.risk_usd)
 
         return (
             await self.deliver(key, signal.id, payload, secret)

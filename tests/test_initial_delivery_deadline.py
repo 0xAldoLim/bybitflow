@@ -134,10 +134,12 @@ async def test_valid_initial_and_later_terminal_edit_keep_visibility(settings, s
     signal.state = "EXPIRED"
     store.signal(signal, "Original entry deadline elapsed")
     await notifier.retry_terminals()
-    assert [method for method, _ in calls] == ["POST", "PATCH"]
+    # The silent card edit, then the notifying result follow-up for the same visible setup.
+    assert [method for method, _ in calls] == ["POST", "PATCH", "POST"]
     assert calls[1][1]["embeds"][0]["title"].startswith("ENTRY EXPIRED")
+    assert calls[2][1]["embeds"][0]["title"].startswith("RESULT · ENTRY NOT REACHED")
     assert store.get("discord_transport:signals") == dict(
-        at_ms=200_001, status="sent", category="HTTP", http_status=200, destination="signals", method="PATCH"
+        at_ms=200_001, status="sent", category="HTTP", http_status=200, destination="signals", method="POST"
     )
     assert store.db.execute("SELECT * FROM outbox").fetchone()[:] == receipt
     store.close()
