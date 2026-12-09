@@ -296,11 +296,27 @@ def persist(root, snapshot, storage_budget, collect_storage=False, checkpoint=Fa
         db.close()
 
 
-def memory_pressure():
+def memory_pressure(root="/sys/fs/cgroup"):
+    """Share of the container's memory limit that cannot be given back.
+
+    `memory.current` counts the page cache, which the kernel fills to the limit on any
+    process that reads and writes files for long enough and drops again on demand. Counting
+    it reports a healthy long-running container as out of memory, so cached file pages are
+    left out.
+    """
     try:
-        used = int(Path("/sys/fs/cgroup/memory.current").read_text())
-        limit = Path("/sys/fs/cgroup/memory.max").read_text().strip()
-        return used / int(limit) if limit.isdigit() and int(limit) > 0 else None
+        used = int(Path(root, "memory.current").read_text())
+        limit = Path(root, "memory.max").read_text().strip()
+        if not limit.isdigit() or int(limit) <= 0:
+            return None
+        try:
+            stat = dict(
+                line.split()[:2] for line in Path(root, "memory.stat").read_text().splitlines() if line
+            )
+            used -= int(stat.get("active_file", 0)) + int(stat.get("inactive_file", 0))
+        except (OSError, ValueError):
+            pass
+        return max(0, used) / int(limit)
     except (OSError, ValueError):
         return None
 

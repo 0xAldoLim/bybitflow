@@ -1,5 +1,17 @@
 # Release notes
 
+## 2.8.2 — Storage status stops stalling the scanner; memory pressure measured correctly
+
+- The five-minute storage status compared every raw recording with every finalized
+  outcome, about fifteen seconds of interpreter time per pass on a full archive.
+  While it ran, the event loop stalled for one to three seconds. Outcomes are now
+  looked up through an index and each managed directory is resolved once per pass.
+  The plan and its classifications are unchanged.
+- Memory pressure counted the page cache, which fills to the container limit on any
+  long-running process. A healthy container therefore reported itself as out of
+  memory and deferred recovery work indefinitely. Cached file pages are now left
+  out of the measure.
+
 ## 2.8.1 — Storage status no longer re-reads the whole archive
 
 - Every five minutes the storage status rebuilt the cleanup plan, which read and

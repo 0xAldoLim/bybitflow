@@ -126,3 +126,17 @@ async def test_storage_forecast_refreshes_while_research_is_deferred(settings, m
     assert calls == [("RESEARCH_DEFERRED", True, False)]
     assert not operational.allowed(store, operational.Priority.FORWARD_RESEARCH, 2 * operational.HOUR)
     store.close()
+
+
+def test_memory_pressure_leaves_out_the_page_cache(tmp_path):
+    from bybit_flow import operational
+
+    (tmp_path / "memory.current").write_text("4000")
+    (tmp_path / "memory.max").write_text("4000")
+    lines = ["anon 900", "file 3000", "active_file 2000", "inactive_file 1000", "shmem 0"]
+    (tmp_path / "memory.stat").write_text(chr(10).join(lines))
+    assert operational.memory_pressure(tmp_path) == 0.25
+    (tmp_path / "memory.stat").unlink()
+    assert operational.memory_pressure(tmp_path) == 1.0  # No breakdown: the total, as before.
+    (tmp_path / "memory.max").write_text("max")
+    assert operational.memory_pressure(tmp_path) is None

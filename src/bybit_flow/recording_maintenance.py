@@ -6,6 +6,7 @@ import os
 import time
 import uuid
 import zipfile
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -63,11 +64,42 @@ def file_hash(path):
     return h.hexdigest()
 
 
-def managed(store, path, directory):
+def managed(store, path, directory, resolved=None):
+    """The path, if it is a real file directly inside the managed directory.
+
+    `resolved` is a memo for one pass over many files: a path that is not itself a link
+    resolves to its resolved parent plus its name, so each parent is resolved once.
+    """
     path = Path(path)
-    if path.is_symlink() or path.resolve().parent != (store.root / directory).resolve():
+    if resolved is None:
+        inside = path.resolve().parent == (store.root / directory).resolve()
+    else:
+        home = store.root / directory
+        for folder in (path.parent, home):
+            if folder not in resolved:
+                resolved[folder] = folder.resolve()
+        inside = resolved[path.parent] == resolved[home] and path.name not in ("", ".", "..")
+    if path.is_symlink() or not inside:
         raise ValueError("Retention path outside managed " + directory + " directory")
     return path
+
+
+class Finalized(list):
+    """Finalized outcome intervals `(start, end, complete, classification)`, in query order.
+
+    `overlapping` returns exactly the rows a full scan would, without scanning: rows are
+    indexed by start, and no row is longer than the longest one, which bounds the search.
+    """
+
+    def overlapping(self, start, end):
+        if getattr(self, "_size", None) != len(self):
+            self._rows = sorted(self, key=lambda r: r[0])
+            self._starts = [r[0] for r in self._rows]
+            self._longest = max((r[1] - r[0] for r in self._rows), default=0)
+            self._size = len(self)
+        low = bisect_left(self._starts, start - self._longest)
+        high = bisect_right(self._starts, end)
+        return [r for r in self._rows[low:high] if r[1] >= start]
 
 
 def verify(data, manifest, sidecar):
@@ -261,7 +293,10 @@ def classify(store, m, now, cutoff, ranges, corrupt=False, finalized=()):
         return ["DELETABLE_ALREADY_TOMBSTONED_RESIDUE"]
     if corrupt:
         return ["DELETABLE_CORRUPT_UNRECOVERABLE"]
-    labels = [(r[2], r[3]) for r in finalized if r[0] <= end and r[1] >= start]
+    if isinstance(finalized, Finalized):
+        labels = [(r[2], r[3]) for r in finalized.overlapping(start, end)]
+    else:
+        labels = [(r[2], r[3]) for r in finalized if r[0] <= end and r[1] >= start]
     if any(row[0] == 1 for row in labels):
         return ["DELETABLE_COMPLETE_LABEL_DURABLE"]
     if labels and all(row[1] in ("incomplete", "technical_duplicate", "no_entry") for row in labels):
@@ -358,7 +393,10 @@ def planning(store, settings, now=None, force=False, max_reclaim_bytes=None, ver
     usage = directory_bytes(store.root)
     budget = settings.max_storage_gb * 1e9
     floor = 15 if usage >= 0.85 * budget else getattr(settings, "ml_raw_retention_minutes", 60)
-    finalized = [(r[0] - 900000, max(r[0], r[1]), r[2], r[3]) for r in store.db.execute(FINALIZED_QUERY)]
+    finalized = Finalized(
+        (r[0] - 900000, max(r[0], r[1]), r[2], r[3]) for r in store.db.execute(FINALIZED_QUERY)
+    )
+    resolved = {}
     cutoff = now - floor * 60000
     ranges = protection_ranges(store, now)
     items = []
@@ -379,7 +417,7 @@ def planning(store, settings, now=None, force=False, max_reclaim_bytes=None, ver
         for p in json.loads(raw).get("paths", [])
     }
     for path in sorted((store.root / "segments").glob("*")):
-        managed(store, path, "segments")
+        managed(store, path, "segments", resolved)
         if not path.name.endswith(".jsonl.gz"):
             continue
         ident = path.name.removesuffix(".jsonl.gz")
@@ -388,8 +426,8 @@ def planning(store, settings, now=None, force=False, max_reclaim_bytes=None, ver
             continue
         m = json.loads(row[0])
         files = [
-            managed(store, m["raw"], "segments"),
-            managed(store, m["parquet"], "segments") if m.get("parquet") else None,
+            managed(store, m["raw"], "segments", resolved),
+            managed(store, m["parquet"], "segments", resolved) if m.get("parquet") else None,
             path.with_name(ident + ".manifest.json"),
         ]
         files = [p for p in files if p is not None]

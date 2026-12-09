@@ -462,3 +462,54 @@ def test_orphan_grace_writer_and_unknown_fail_closed(settings):
         "UNKNOWN_FAIL_CLOSED"
     ]
     store.close()
+
+
+def test_finalized_index_returns_exactly_the_rows_a_full_scan_does():
+    import random
+
+    from bybit_flow.recording_maintenance import Finalized
+
+    rng = random.Random(7)
+    rows = []
+    for _ in range(400):
+        start = rng.randrange(0, 10_000)
+        rows.append((start, start + rng.choice([0, 1, 5, 60, 900, 4000]), rng.randrange(2), "incomplete"))
+    index = Finalized(rows)
+    assert list(index) == rows  # The plan keeps the intervals in query order.
+    for _ in range(600):
+        start = rng.randrange(-100, 10_500)
+        end = start + rng.choice([0, 1, 30, 700])
+        expected = sorted(r for r in rows if r[0] <= end and r[1] >= start)
+        assert sorted(index.overlapping(start, end)) == expected
+    assert Finalized().overlapping(0, 10) == []
+    index.append((20_000, 20_001, 1, "complete"))
+    assert index.overlapping(20_000, 20_000) == [(20_000, 20_001, 1, "complete")]
+
+
+def test_managed_path_check_with_a_memo_rejects_what_the_full_check_rejects(settings, tmp_path):
+    from bybit_flow.recording_maintenance import managed
+
+    store = Store(settings.data_dir)
+    home = store.root / "segments"
+    home.mkdir(parents=True, exist_ok=True)
+    inside = home / "a.jsonl.gz"
+    inside.write_bytes(b"x")
+    outside = tmp_path / "elsewhere" / "b.jsonl.gz"
+    outside.parent.mkdir()
+    outside.write_bytes(b"x")
+    memo = {}
+    assert managed(store, inside, "segments", memo) == managed(store, inside, "segments") == inside
+    for bad in (outside, home / "sub" / "c.jsonl.gz", home / ".."):
+        for arguments in ((memo,), ()):
+            with pytest.raises(ValueError):
+                managed(store, bad, "segments", *arguments)
+    link = home / "link.jsonl.gz"
+    try:
+        link.symlink_to(outside)
+    except OSError:
+        link = None  # Creating links needs a privilege on Windows.
+    if link is not None:
+        for arguments in ((memo,), ()):
+            with pytest.raises(ValueError):
+                managed(store, link, "segments", *arguments)
+    store.close()
