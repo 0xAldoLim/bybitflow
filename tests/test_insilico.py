@@ -263,3 +263,43 @@ def test_universe_setting_defaults_to_every_market():
 
     cfg = Settings(_env_file=None)
     assert (cfg.universe, cfg.universe_min_beta, cfg.universe_min_correlation) == ("all", 1.0, 0.6)
+
+
+async def test_yesterdays_bars_for_gap_fill_are_fetched_once_a_day_and_survive_a_failure():
+    from bybit_flow.scanner_discovery import insilico_inputs, remember_profile_day
+
+    day = 20_000 * DAY
+    now = day + 9 * HOUR  # After 06:00 UTC the 30-hour scanner history no longer covers yesterday.
+    full = [Candle(day - DAY + i * M15, M15, 100.0, 100.5, 99.5, 100.0, 10.0, 1000.0) for i in range(96)]
+    calls, fail = [], [True]
+
+    async def candles(symbol, interval, asof, limit=200, start=None):
+        calls.append((symbol, interval, asof, limit))
+        if fail[0]:
+            raise TimeoutError
+        return [Candle(day - DAY - M15, M15, 100.0, 100.5, 99.5, 100.0, 10.0, 1000.0), *full]
+
+    async def bounded_rest(awaitable):
+        return await awaitable
+
+    short = full[-(120 - 36) :]  # What the scanner's own cache still holds of yesterday at 09:00.
+    runtime = SimpleNamespace(
+        api=SimpleNamespace(candles=candles),
+        bounded_rest=bounded_rest,
+        candle_cache={("ALTUSDT", "15"): (1, short)},
+        streams=None,
+    )
+    instrument = SimpleNamespace(symbol="ALTUSDT")
+    await remember_profile_day(runtime, "ALTUSDT", now)  # The failed fetch does not raise.
+    assert insilico_inputs(runtime, instrument, "60", now, profile=True)["profile_bars"] is short
+    fail[0] = False
+    await remember_profile_day(runtime, "ALTUSDT", now)
+    await remember_profile_day(runtime, "ALTUSDT", now + HOUR)  # Held for the day: no third request.
+    assert calls == [("ALTUSDT", "15", day, 96)] * 2
+    held = insilico_inputs(runtime, instrument, "60", now, profile=True)["profile_bars"]
+    assert held == full and sum(b.interval for b in held) == DAY
+    assert insilico.single_print_gap(short, 100.0, now) is None  # Incomplete day: the rule was off.
+    # The next day the held bars are stale, so the scanner's own history is used until refetched.
+    assert insilico_inputs(runtime, instrument, "60", now + DAY, profile=True)["profile_bars"] is short
+    await remember_profile_day(runtime, "OTHERUSDT", now + DAY)
+    assert "ALTUSDT" not in runtime._insilico_profile  # Yesterday's entries are dropped.

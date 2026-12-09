@@ -69,6 +69,33 @@ class RuntimePorts(Protocol):
     volume_research: Any
 
 
+async def remember_profile_day(runtime, symbol, now):
+    """Yesterday's 15-minute bars for the single-print rule, fetched once per UTC day.
+
+    The scanner's own 15-minute history is 30 hours long, which stops covering the whole of
+    yesterday at 06:00 UTC. The acceptance replay gives the rule the full day, so the live
+    rule gets it too. A failed fetch leaves the rule off for this pass and is tried again.
+    """
+    from .features import validate_bars
+
+    day = now // DAY * DAY
+    held = getattr(runtime, "_insilico_profile", None)
+    if not isinstance(held, dict):
+        held = runtime._insilico_profile = {}
+    if held.get(symbol, (None,))[0] == day:
+        return
+    try:
+        bars = await runtime.bounded_rest(runtime.api.candles(symbol, "15", day, limit=96))
+        validate_bars(bars, day)
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001 - a research input must not fail the scan
+        return
+    for stale in [s for s, (seen, _) in held.items() if seen != day]:
+        del held[stale]
+    held[symbol] = (day, [b for b in bars if b.start >= day - DAY])
+
+
 def insilico_inputs(runtime, instrument, setup_timeframe, now, profile=False):
     """Inputs the Insilico families read, taken only from what the scanner already holds.
 
@@ -95,7 +122,12 @@ def insilico_inputs(runtime, instrument, setup_timeframe, now, profile=False):
                 seen[instrument.symbol] = (key, {})
         told = seen[instrument.symbol][1]
     leader = cache.get((LEADER, setup_timeframe))
-    own = cache.get((instrument.symbol, "15")) if profile else None
+    own = None
+    if profile:
+        held = getattr(runtime, "_insilico_profile", None)
+        own = held.get(instrument.symbol) if isinstance(held, dict) else None
+        if not own or own[0] != now // DAY * DAY:
+            own = cache.get((instrument.symbol, "15"))
     return dict(
         leader_bars=leader[1] if leader else None,
         tape=told,
@@ -664,6 +696,7 @@ class MarketDiscoveryCoordinator:
                         )
                         if not admitted:
                             return
+                    await remember_profile_day(runtime, inst.symbol, now)
                     operation = "horizon preliminary ranking"
                     pre = horizon_pre_ranks(
                         daily,

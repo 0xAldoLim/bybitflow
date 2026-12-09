@@ -530,11 +530,11 @@ class Notifier:
 
         quiet = getattr(self.settings, "kill_zone_quiet_minutes", 0)
         if not update and quiet:
-            from .acceptance import minutes_to_kill_zone
+            from .acceptance import minutes_to_session_open
 
             hold = "kill_zone_hold:" + signal.id
             held = self.store.get(hold)
-            if held or 0 < minutes_to_kill_zone(now_ms()) <= quiet:
+            if held or 0 < minutes_to_session_open(now_ms()) <= quiet:
                 # Owner's experiment from the Insilico material: no new position just before
                 # a session open. The setup stays tracked; it is not sent, not even once the
                 # open arrives, because the hold is durable for this setup.

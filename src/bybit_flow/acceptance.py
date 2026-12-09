@@ -884,6 +884,7 @@ def forward_hypotheses(signal, at_ms=None):
         tags["higher_timeframe_with_trade"] = sign * context["slope"] > 0
     if at_ms is not None:
         tags["clear_of_kill_zone"] = minutes_to_kill_zone(at_ms) > 60
+        tags["clear_of_session_open"] = minutes_to_session_open(at_ms) > 60
     return tags
 
 
@@ -898,6 +899,35 @@ def minutes_to_kill_zone(at_ms):
     """
     minute = (at_ms // 60_000) % 1440
     return min((start - minute) % 1440 for start in KILL_ZONE_STARTS)
+
+
+# Asia at 00:00 UTC, London at 08:00 and New York at 09:30 in their own local time.
+SESSION_OPENS = (("UTC", 0, 0), ("Europe/London", 8, 0), ("America/New_York", 9, 30))
+
+
+def minutes_to_session_open(at_ms):
+    """Minutes until the next session open, following each market's daylight saving.
+
+    `minutes_to_kill_zone` holds the opens at fixed UTC times, which are the summer ones:
+    in winter London and New York open an hour later than it says. That function stays as
+    it is because the `clear_of_kill_zone` tag was declared with it; the quiet window and
+    the `clear_of_session_open` tag use this one.
+    """
+    from datetime import UTC, datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    minute = at_ms // 60_000
+    at = datetime.fromtimestamp(minute * 60, UTC)
+    waits = []
+    for zone, hour, past in SESSION_OPENS:
+        local = at.astimezone(ZoneInfo(zone))
+        for days in (0, 1):
+            opening = (local + timedelta(days=days)).replace(hour=hour, minute=past, second=0, microsecond=0)
+            wait = int(opening.timestamp()) // 60 - minute
+            if wait >= 0:
+                waits.append(wait)
+                break
+    return min(waits)
 
 
 def outcome_grade(signal, model=None):

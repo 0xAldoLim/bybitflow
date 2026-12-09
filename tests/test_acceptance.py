@@ -317,8 +317,8 @@ def test_kill_zone_tag_marks_alerts_sent_shortly_before_a_session_open(signal):
     assert minutes_to_kill_zone(at(7, 0)) == 0
     signal.evidence = {}
     assert forward_hypotheses(signal) == {}  # No time given, no tag.
-    assert forward_hypotheses(signal, at(6, 30)) == {"clear_of_kill_zone": False}
-    assert forward_hypotheses(signal, at(9, 0)) == {"clear_of_kill_zone": True}
+    assert forward_hypotheses(signal, at(6, 30))["clear_of_kill_zone"] is False
+    assert forward_hypotheses(signal, at(9, 0))["clear_of_kill_zone"] is True
 
 
 def _knife_bars(last_volume=150.0, spike=400.0):
@@ -361,7 +361,7 @@ async def test_no_new_alert_in_the_quiet_window_before_a_session_open(
     from bybit_flow.config import Settings
 
     assert Settings(_env_file=None).kill_zone_quiet_minutes == 60
-    monkeypatch.setattr("bybit_flow.acceptance.minutes_to_kill_zone", lambda at_ms: minutes)
+    monkeypatch.setattr("bybit_flow.acceptance.minutes_to_session_open", lambda at_ms: minutes)
     cfg = settings.model_copy(
         update={
             "research_alerts": True,
@@ -381,3 +381,32 @@ async def test_no_new_alert_in_the_quiet_window_before_a_session_open(
     notifier = Notifier(cfg, store, httpx.MockTransport(handle))
     assert await notifier.send_research(signal) == expected
     assert bool(calls) == (expected == "sent")
+
+
+def test_session_opens_follow_daylight_saving():
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from bybit_flow.acceptance import forward_hypotheses, minutes_to_kill_zone, minutes_to_session_open
+
+    def at(month, day, hour, minute=0):
+        return int(datetime(2026, month, day, hour, minute, tzinfo=UTC).timestamp() * 1000)
+
+    # Summer: London 08:00 BST is 07:00 UTC and New York 09:30 EDT is 13:30 UTC.
+    assert minutes_to_session_open(at(7, 1, 6, 30)) == 30
+    assert minutes_to_session_open(at(7, 1, 13, 0)) == 30
+    assert minutes_to_session_open(at(7, 1, 7, 0)) == 0
+    # Winter: both open an hour later in UTC.
+    assert minutes_to_session_open(at(12, 9, 7, 30)) == 30
+    assert minutes_to_session_open(at(12, 9, 14, 0)) == 30
+    assert minutes_to_session_open(at(12, 9, 14, 30)) == 0
+    assert minutes_to_session_open(at(12, 9, 13, 0)) == 90  # The fixed table says 30 here.
+    assert minutes_to_kill_zone(at(12, 9, 13, 0)) == 30
+    # Asia is 00:00 UTC all year, across midnight.
+    assert minutes_to_session_open(at(12, 9, 23, 15)) == 45
+    assert minutes_to_session_open(at(7, 1, 23, 15)) == 45
+    # The week the United States has changed its clocks and Britain has not.
+    assert minutes_to_session_open(at(3, 10, 13, 0)) == 30
+    assert minutes_to_session_open(at(3, 10, 7, 30)) == 30
+    tags = forward_hypotheses(SimpleNamespace(evidence={}, direction="LONG"), at(12, 9, 13, 0))
+    assert tags == {"clear_of_kill_zone": False, "clear_of_session_open": True}

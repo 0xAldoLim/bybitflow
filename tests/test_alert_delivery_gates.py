@@ -69,7 +69,8 @@ async def test_kill_zone_hold_lasts_through_the_open(signal, settings, monkeypat
     posts, transport = transport_recorder()
     store = Store(settings.data_dir)
     notifier = Notifier(configured(settings, kill_zone_quiet_minutes=60), store, transport)
-    clock = clock_at(monkeypatch, DAY + (13 * 60 + 25) * 60_000)  # Five minutes before the New York open.
+    # Day 20,000 is 4 October 2024, summer time: New York opens at 13:30 UTC.
+    clock = clock_at(monkeypatch, DAY + (13 * 60 + 25) * 60_000)  # Five minutes before the open.
     held = confirmed(signal, store, DAY + 13 * 3_600_000)
     assert await notifier.send_research(held) == "blocked:KILL_ZONE_QUIET"
     for minute in (13 * 60 + 30, 13 * 60 + 31, 15 * 60):  # The open itself, then well after it.

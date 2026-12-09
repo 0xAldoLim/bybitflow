@@ -1,5 +1,19 @@
 # Release notes
 
+## 2.8.4 — Session opens follow local time; gap fill sees the whole of yesterday
+
+- The quiet window before a session open used fixed UTC times, which are the summer
+  ones. In winter London and New York open an hour later, so the window covered the
+  wrong hour. The opens are now 00:00 UTC for Asia, 08:00 London time and 09:30 New
+  York time, with daylight saving followed.
+- Alerts carry a new tag, `clear_of_session_open`, measured against those opens. The
+  earlier `clear_of_kill_zone` tag keeps its fixed-UTC definition, so the record
+  collected under it stays comparable.
+- `gap_fill` reads yesterday's full set of 15-minute bars, as the acceptance replay
+  does. The scanner's own 30-hour history stopped covering yesterday at 06:00 UTC,
+  which switched the rule off for the rest of each day. The bars are fetched once
+  per symbol per day.
+
 ## 2.8.3 — Alert delivery and recovery fixes
 
 Alerts:

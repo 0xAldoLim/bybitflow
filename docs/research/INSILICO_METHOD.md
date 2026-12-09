@@ -135,8 +135,10 @@ From 2.6.0, by the owner's decision to try the ideas without waiting for proof:
   Setup Score like every other setup. It needs no trend or range backdrop,
   which is the contrarian part.
 - **A quiet window before session opens.** No new setup is sent in the 60
-  minutes before 00:00, 07:00 or 13:30 UTC (`FLOW_KILL_ZONE_QUIET_MINUTES`).
-  Setups found then are still tracked and counted in the daily status.
+  minutes before the Asia open (00:00 UTC), the London open (08:00 London
+  time) or the New York open (09:30 New York time), following daylight
+  saving (`FLOW_KILL_ZONE_QUIET_MINUTES`). A setup found then is not sent
+  later either; it is still tracked and counted in the daily status.
 
 From 2.7.0 the rest of the method that can be written down runs too. Each is
 a setup family in `src/bybit_flow/insilico.py`, confirmed on the tape, graded
