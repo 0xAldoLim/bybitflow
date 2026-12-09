@@ -226,7 +226,14 @@ def claim(store, signal, at_ms, *, retry_unattempted=False):
             "INSERT OR IGNORE INTO initial_alert_claims SELECT ?,?,?,?,?,? WHERE ?",
             (fp, signal.id, cluster, at_ms, "sending", None, not economic_duplicate),
         ).rowcount
-        if not inserted and retry_unattempted and store.get("v22_http_dispatched:" + signal.id) is False:
+        if (
+            not inserted
+            and retry_unattempted
+            # A twin of the same execution event may have been sent meanwhile:
+            # reopening would post a second card, so it is suppressed like a fresh one.
+            and not economic_duplicate
+            and store.get("v22_http_dispatched:" + signal.id) is False
+        ):
             inserted = store.db.execute(
                 "UPDATE initial_alert_claims SET delivery_status='sending' WHERE fingerprint=? "
                 "AND signal_id=? AND delivery_status LIKE 'blocked:%'",

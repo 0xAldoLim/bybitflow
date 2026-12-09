@@ -8,6 +8,7 @@ Raw wire records and normalized scanner-v1 records have distinct source prefixes
 import asyncio
 import json
 import random
+import time
 import uuid
 from collections import deque
 from decimal import Decimal as D
@@ -17,6 +18,11 @@ from websockets.asyncio.client import connect
 from .exchanges import trade_from_wire
 from .orderflow import LIQUIDITY_FRAME_LIMIT, Book, BookGap, Tape
 from .storage import now_ms
+
+# A connection that stayed up this long was established, so its failure restarts
+# the backoff. A venue that drops every connection right at this age is retried
+# about once a minute, which is no worse than the capped backoff.
+HEALTHY_CONNECTION_SECONDS = 60
 
 
 class SequencedBook:
@@ -230,6 +236,7 @@ class NativeStreams:
             self.books[symbol].reset()
             self.tapes[symbol].reset(now_ms())
             self.liquidations[symbol].clear()
+            connected = time.monotonic()
             try:
                 if self.api.name == "binance":
                     async with asyncio.TaskGroup() as group:
@@ -254,6 +261,8 @@ class NativeStreams:
                             "control/gap", symbol, now_ms(), {"reason": "subscription stopped"}, False
                         )
                     raise asyncio.CancelledError from exc
+                if time.monotonic() - connected >= HEALTHY_CONNECTION_SECONDS:
+                    backoff = 1  # A connection that worked does not inherit earlier failures.
                 self.books[symbol].reset()
                 self.tapes[symbol].reset(now_ms())
                 self.reconnects[symbol] = self.reconnects.get(symbol, 0) + 1

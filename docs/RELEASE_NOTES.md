@@ -1,5 +1,32 @@
 # Release notes
 
+## 2.8.3 — Alert delivery and recovery fixes
+
+Alerts:
+
+- The card that is sent now carries the rule's acceptance verdict and the configured
+  mention. Both were added to a draft that was replaced before sending.
+- A setup found in the quiet window before a session open stays unsent. It used to be
+  retried and sent at the minute of the open.
+- The minimum grade is checked again after the last re-score before sending, so a
+  setup that drops below it at that point is not sent.
+- A rate-limit answer from Discord no longer loses the alert: it is sent on a later
+  pass, after the wait Discord asked for. Server errors and timeouts stay final,
+  because delivery is then uncertain.
+- A blocked setup that is retried is suppressed when a twin of the same execution
+  event has been sent in the meantime, and that is recorded once.
+- The record written after a successful send is retried when the database is busy.
+
+Recovery:
+
+- A background task that ran for five minutes before failing restarts after a short
+  delay. Earlier failures used to add up, so every later one waited a minute.
+- Lifecycle bookkeeping and peer-venue stream status are written through the
+  non-critical writer. A busy database no longer stops lifecycle monitoring or
+  drops a socket.
+- Peer-venue streams reconnect quickly again after a connection that lasted at
+  least a minute.
+
 ## 2.8.2 — Storage status stops stalling the scanner; memory pressure measured correctly
 
 - The five-minute storage status compared every raw recording with every finalized

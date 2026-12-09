@@ -1,5 +1,7 @@
 import asyncio
 import json
+import math
+import sqlite3
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
@@ -9,6 +11,30 @@ from .discord_health import record_transport
 from .storage import now_ms
 
 INITIAL_REQUEST_TIMEOUT = 15
+# Discord answered 429: it accepted nothing, so the initial may be sent again later.
+RATE_LIMITED = "blocked:rate-limited"
+SUPPRESSED = "duplicate-plan-suppressed"
+FINAL_COMMIT_ATTEMPTS = 5
+
+
+def retry_after_seconds(response):
+    """Discord's requested wait (the larger of header and body), capped; never waited for in-line."""
+    values = [response.headers.get("Retry-After")]
+    try:
+        body = response.json()
+        if isinstance(body, dict):
+            values.append(body.get("retry_after"))
+    except ValueError:
+        pass
+    delays = [1.0]
+    for value in values:
+        try:
+            seconds = float(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(seconds) and seconds > 0:
+            delays.append(seconds)
+    return min(3600.0, max(delays))
 
 
 def iso(ms):
@@ -458,6 +484,20 @@ class Notifier:
         )
         return dict(name="Proven record of this rule", value=record + "\n" + measured, inline=False)
 
+    def initial_card(self, signal, payload):
+        """The rule's verdict and the configured ping, on the card that is actually posted."""
+        from .daily_status import mention
+
+        if signal.evidence.get("rule_evidence"):
+            proof = self.proof_field(signal)
+            fields = payload["embeds"][0].setdefault("fields", [])
+            if not any(field.get("name") == proof["name"] for field in fields):
+                fields.append(proof)
+        content, allowed = mention(getattr(self.settings, "alert_mention", ""))
+        if content:  # New setups only, so the ping means there is something to look at.
+            payload["content"], payload["allowed_mentions"] = content, allowed
+        return payload
+
     async def send_research(self, signal, update=False):
 
         channel = (
@@ -492,9 +532,14 @@ class Notifier:
         if not update and quiet:
             from .acceptance import minutes_to_kill_zone
 
-            if 0 < minutes_to_kill_zone(now_ms()) <= quiet:
+            hold = "kill_zone_hold:" + signal.id
+            held = self.store.get(hold)
+            if held or 0 < minutes_to_kill_zone(now_ms()) <= quiet:
                 # Owner's experiment from the Insilico material: no new position just before
-                # a session open. The setup stays tracked; it is not sent.
+                # a session open. The setup stays tracked; it is not sent, not even once the
+                # open arrives, because the hold is durable for this setup.
+                if not held:
+                    self.store.put(hold, now_ms())
                 self.note_block(signal, "KILL_ZONE_QUIET")
                 return "blocked:KILL_ZONE_QUIET"
 
@@ -551,13 +596,6 @@ class Notifier:
         payload = embed(signal, self.settings.dashboard_url)
 
         if not update:
-            if signal.evidence.get("rule_evidence"):
-                payload["embeds"][0]["fields"].append(self.proof_field(signal))
-            from .daily_status import mention
-
-            content, allowed = mention(getattr(self.settings, "alert_mention", ""))
-            if content:  # New setups only, so the ping means there is something to look at.
-                payload["content"], payload["allowed_mentions"] = content, allowed
             return await self.deliver_initial(key, signal, payload, secret)
 
         return await self.deliver(key, signal.id, payload, secret)
@@ -763,6 +801,10 @@ class Notifier:
         return None
 
     async def deliver_initial(self, key, signal, payload, secret):
+        previous = self.store.db.execute("SELECT status FROM outbox WHERE key=?", (key,)).fetchone()
+        if previous and previous[0] == SUPPRESSED:
+            # A retry already lost to a visible twin: final, never claimed or posted again.
+            return SUPPRESSED
         blocked = self.initial_delivery_block(signal.id, signal)
         if blocked:
             return blocked
@@ -782,26 +824,47 @@ class Notifier:
         if macro_state(self.store, self.settings, now_ms())["macro_pause_active"]:
             return "macro-paused"
 
+        rate_limited = bool(previous and previous[0] == RATE_LIMITED)
+        if rate_limited and now_ms() < self.store.get("discord_initial_retry_at:" + key, 0):
+            # Discord refused the earlier POST; do not ask again before its retry-after.
+            return RATE_LIMITED
+
         from .funnel import emit
 
         emit(self.store, "alert_claim_attempts", now_ms(), signal=signal, key="claim-attempt:" + signal.id)
 
         claimed = (
             claim(self.store, signal, now_ms(), retry_unattempted=True)
-            if is_v22
+            if is_v22 or rate_limited
             else claim(self.store, signal, now_ms())
         )
 
+        # A retry of a refused or blocked initial already counted its first claim.
+        retry = bool(previous and previous[0].startswith("blocked:"))
         emit(
             self.store,
             "alert_claimed" if claimed["claimed"] else "duplicate_suppressed",
             now_ms(),
             signal=signal,
-            key="claim-result:" + signal.id,
+            key="claim-result:" + signal.id + (":retry" if retry and not claimed["claimed"] else ""),
         )
 
         if not claimed["claimed"]:
-            return "duplicate-plan-suppressed"
+            if retry:
+                # A twin of the same execution event became visible meanwhile. Make the
+                # suppression final so later passes neither re-claim nor count it again.
+                with self.store.db:
+                    self.store.db.execute(
+                        "UPDATE outbox SET status=?,updated_ms=? WHERE key=? AND status LIKE 'blocked:%'",
+                        (SUPPRESSED, now_ms(), key),
+                    )
+                    self.store.db.execute(
+                        "UPDATE initial_alert_claims SET delivery_status=? WHERE fingerprint=? "
+                        "AND signal_id=? AND delivery_status LIKE 'blocked:%'",
+                        (SUPPRESSED, claimed["fingerprint"], signal.id),
+                    )
+                self.note_block(signal, "DUPLICATE_PLAN_SUPPRESSED")
+            return SUPPRESSED
 
         primary = claimed["primary"]
 
@@ -811,13 +874,17 @@ class Notifier:
             payload = related_embed(
                 signal, primary, relation, self.settings.dashboard_url, claimed["cluster_id"]
             )
+        payload = self.initial_card(signal, payload)
 
         def payload_factory():
             if primary is not None:
-                return related_embed(
-                    signal, primary, relation, self.settings.dashboard_url, claimed["cluster_id"]
+                return self.initial_card(
+                    signal,
+                    related_embed(
+                        signal, primary, relation, self.settings.dashboard_url, claimed["cluster_id"]
+                    ),
                 )
-            return embed(signal, self.settings.dashboard_url)
+            return self.initial_card(signal, embed(signal, self.settings.dashboard_url))
 
         status = await self.deliver(
             key,
@@ -845,9 +912,10 @@ class Notifier:
                 (status, message, claimed["fingerprint"]),
             )
 
+            # The attempt itself was refused by Discord; the claim stays retryable.
             self.store.db.execute(
                 "UPDATE real_delivery_attempts SET status=?,message_id=? WHERE id=?",
-                (status, message, claimed["attempt"]),
+                ("rate-limited" if status == RATE_LIMITED else status, message, claimed["attempt"]),
             )
 
         return status
@@ -876,6 +944,42 @@ class Notifier:
 
         return await self.deliver("connection-test:" + event_id, None, payload, secret)
 
+    def commit_delivery(
+        self, key, signal_id, status, message_id, discord_channel_id, u, retry_after, real_initial
+    ):
+        channel = key.split(":", 1)[0]
+        with self.store.db:
+            self.store.db.execute(
+                "UPDATE outbox SET status=?,message_id=?,updated_ms=? WHERE key=?",
+                (status, message_id, now_ms(), key),
+            )
+            if status == RATE_LIMITED:
+                # Nothing reached the channel: the claim may be retried once Discord allows it.
+                self.store.db.execute(
+                    "INSERT OR REPLACE INTO kv VALUES(?,?)",
+                    ("v22_http_dispatched:" + signal_id, json.dumps(False)),
+                )
+                self.store.db.execute(
+                    "INSERT OR REPLACE INTO kv VALUES(?,?)",
+                    ("discord_initial_retry_at:" + key, json.dumps(now_ms() + int(retry_after * 1000))),
+                )
+            if real_initial and status == "sent" and message_id:
+                # Destination and delivery status commit together, so a restart
+                # after the POST cannot misroute a later lifecycle update.
+                delivery = dict(
+                    webhook_id=u.path.split("/")[3],
+                    channel_id=discord_channel_id,
+                    message_id=message_id,
+                )
+                self.store.db.execute(
+                    "INSERT OR REPLACE INTO kv VALUES(?,?)",
+                    (f"discord_initial_delivery:{channel}:{signal_id}", json.dumps(delivery)),
+                )
+                self.store.db.execute(
+                    "INSERT OR REPLACE INTO kv VALUES(?,?)",
+                    (f"discord_initial_webhook_id:{signal_id}", json.dumps(delivery["webhook_id"])),
+                )
+
     async def deliver(self, key, signal_id, payload, secret, *, initial_signal=None, payload_factory=None):
 
         channel = key.split(":", 1)[0]
@@ -889,10 +993,14 @@ class Notifier:
             raise ValueError("Expected official Discord HTTPS webhook")
 
         existing = self.store.db.execute("SELECT status FROM outbox WHERE key=?", (key,)).fetchone()
+        # A 429 on an initial means Discord accepted nothing, so it is retried like a
+        # block that never dispatched. Uncertain and rejected deliveries stay final.
         safe_retry = bool(
-            payload_factory
-            and existing
-            and existing[0].startswith("blocked:")
+            existing
+            and (
+                (payload_factory and existing[0].startswith("blocked:"))
+                or (signal_id is not None and key.endswith(":initial") and existing[0] == RATE_LIMITED)
+            )
             and self.store.get("v22_http_dispatched:" + signal_id) is False
         )
         if existing and not safe_retry:
@@ -920,6 +1028,8 @@ class Notifier:
             return "already-attempted"
         if payload_factory:
             self.store.put("v22_http_dispatched:" + signal_id, False)
+        # A second POST after a 429 is a separate HTTP attempt in the funnel counts.
+        event_key = key + (f":retry:{now_ms()}" if safe_retry and existing[0] == RATE_LIMITED else "")
 
         # Discord has no atomic idempotency key. An ambiguous network failure is NOT retried:
 
@@ -929,6 +1039,7 @@ class Notifier:
 
         http_attempted = False
         status, message_id, discord_channel_id = "uncertain", None, None
+        retry_after = None
 
         transport_detail = dict(at_ms=now_ms(), category="UNKNOWN", http_status=None)
 
@@ -939,6 +1050,11 @@ class Notifier:
                 blocked = self.initial_delivery_block(signal_id, initial_signal) if real_initial else None
                 if not blocked and payload_factory:
                     blocked = self.finalize_initial(initial_signal)
+                    if not blocked and not self.meets_min_tier(initial_signal):
+                        # The last-mile re-score can lower the grade; the minimum tier
+                        # applies to the card that would actually be sent.
+                        self.note_block(initial_signal, "BELOW_MIN_ALERT_TIER")
+                        blocked = "blocked:BELOW_MIN_ALERT_TIER"
                     if not blocked:
                         payload = payload_factory()
                         # Persist the full observed snapshot before HTTP dispatch;
@@ -956,8 +1072,8 @@ class Notifier:
                     transport_detail["category"] = "BLOCKED"
                 else:
                     if real_initial:
-                        emit(self.store, "discord_http_attempts", now_ms(), key="http:" + key)
-                    if payload_factory:
+                        emit(self.store, "discord_http_attempts", now_ms(), key="http:" + event_key)
+                    if payload_factory or safe_retry:
                         self.store.put("v22_http_dispatched:" + signal_id, True)
                     # Durable accounting can also contend on SQLite. Do not send
                     # a stale snapshot merely because the earlier guard passed.
@@ -985,6 +1101,8 @@ class Notifier:
                         transport_detail.update(http_status=response.status_code, category="HTTP")
                         if response.status_code == 429:
                             status = "rate-limited"
+                            if real_initial:
+                                status, retry_after = RATE_LIMITED, retry_after_seconds(response)
                         elif response.is_success:
                             result = response.json()
                             status, message_id = "sent", result.get("id")
@@ -1001,34 +1119,32 @@ class Notifier:
 
             transport_detail["error_type"] = type(exc).__name__
 
-        with self.store.db:
-            self.store.db.execute(
-                "UPDATE outbox SET status=?,message_id=?,updated_ms=? WHERE key=?",
-                (status, message_id, now_ms(), key),
-            )
-            if real_initial and status == "sent" and message_id:
-                # Destination and delivery status commit together, so a restart
-                # after the POST cannot misroute a later lifecycle update.
-                delivery = dict(
-                    webhook_id=u.path.split("/")[3],
-                    channel_id=discord_channel_id,
-                    message_id=message_id,
-                )
-                self.store.db.execute(
-                    "INSERT OR REPLACE INTO kv VALUES(?,?)",
-                    (f"discord_initial_delivery:{channel}:{signal_id}", json.dumps(delivery)),
-                )
-                self.store.db.execute(
-                    "INSERT OR REPLACE INTO kv VALUES(?,?)",
-                    (f"discord_initial_webhook_id:{signal_id}", json.dumps(delivery["webhook_id"])),
-                )
+        from .db_runtime import busy
 
+        for attempt in range(FINAL_COMMIT_ATTEMPTS):
+            try:
+                self.commit_delivery(
+                    key, signal_id, status, message_id, discord_channel_id, u, retry_after, real_initial
+                )
+                break
+            except sqlite3.OperationalError as exc:
+                # The POST already happened. A brief writer lock must not leave the
+                # row 'sending' forever, so retry this commit before giving up.
+                if not busy(exc) or attempt == FINAL_COMMIT_ATTEMPTS - 1:
+                    raise
+                await asyncio.sleep(0.05 * 2**attempt)
+
+        # Health and funnel accounting keep reporting a refused POST as rate-limited.
+        transport_status = "rate-limited" if status == RATE_LIMITED else status
         if http_attempted:
             destination = (
                 "monitoring" if ":monitoring:" in key else "operations" if channel == "ml-ops" else "signals"
             )
             record_transport(
-                self.store, transport_detail | dict(at_ms=now_ms(), status=status), destination, "POST"
+                self.store,
+                transport_detail | dict(at_ms=now_ms(), status=transport_status),
+                destination,
+                "POST",
             )
 
         if real_initial and http_attempted:
@@ -1040,8 +1156,8 @@ class Notifier:
                 self.store,
                 metric,
                 now_ms(),
-                key="http-result:" + key,
-                reason="" if status == "sent" else status.upper(),
+                key="http-result:" + event_key,
+                reason="" if status == "sent" else transport_status.upper(),
             )
 
         elif signal_id is not None and status == "sent":

@@ -18,7 +18,20 @@ DIAGNOSTIC_KEYS = frozenset(
         "operational_health",
         "storage_health",
         "stream_health",
+        "active_lifecycle",
     }
+)
+DIAGNOSTIC_PREFIXES = (
+    "supervisor:",
+    "feed:",
+    "depth_recovery:",
+    "flow_warmup:",
+    "liquidity:",
+    # Lifecycle bookkeeping rewritten every tick. Setup state, outcomes and
+    # receipts are written through Store.signal/monitor, never through these.
+    "required_candidate_symbols:",
+    "active_lifecycle_symbols:",
+    "lifecycle_error:",
 )
 
 
@@ -26,9 +39,11 @@ def diagnostic_key(key):
     # Socket health and cached display frames are not recorder evidence. A busy
     # status write must not escape into a socket's reconnect/gap handler. Raw
     # depth/trade/frame envelopes still go through the acknowledged recorder.
-    return key in DIAGNOSTIC_KEYS or key.startswith(
-        ("supervisor:", "feed:", "depth_recovery:", "flow_warmup:", "liquidity:")
-    )
+    # A lifecycle status write must not kill the lifecycle task either.
+    if key.startswith("secondary:"):
+        # Peer-venue streams write the same keys under secondary:<venue>:.
+        key = key.partition(":")[2].partition(":")[2]
+    return key in DIAGNOSTIC_KEYS or key.startswith(DIAGNOSTIC_PREFIXES)
 
 
 def busy(exc):

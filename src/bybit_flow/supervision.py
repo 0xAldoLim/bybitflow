@@ -2,8 +2,13 @@
 
 import asyncio
 import random
+import time
 
 from .storage import now_ms
+
+# A task that ran this long before failing was healthy: its failure starts the
+# backoff again instead of inheriting every earlier failure in the process.
+HEALTHY_RUN_SECONDS = 300
 
 
 async def supervise(store, name, factory):
@@ -13,12 +18,15 @@ async def supervise(store, name, factory):
         store.put(
             "supervisor:" + name, previous | dict(state="RUNNING", last_attempt_ms=now_ms(), retries=failures)
         )
+        started = time.monotonic()
         try:
             await factory()
             raise RuntimeError("Long-running subsystem exited unexpectedly")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            if time.monotonic() - started >= HEALTHY_RUN_SECONDS:
+                failures = 0
             failures += 1
             delay = min(60, 2 ** min(failures, 6)) + random.random()
             store.put(

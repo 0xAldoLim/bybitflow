@@ -19,6 +19,7 @@ REASONS = {
     "RULE_BLOCKED": "rule blocked as wrong-sided",
     "KILL_ZONE_QUIET": "found in the quiet hour before a session open",
     "RULE_NOT_ACCEPTED": "rule not accepted",
+    "DUPLICATE_PLAN_SUPPRESSED": "duplicate of a setup already sent",
 }
 
 
