@@ -1,5 +1,16 @@
 # Release notes
 
+## 2.9.2 — Active setups are no longer rewritten every second
+
+- The lifecycle check wrote every active setup's full record, about 110 KB, once a
+  second, although usually only the position reached in the trade tape had changed.
+  With eight setups open that stalled everything else for a second or more. A setup
+  is now written at once when something happens to it (entry, target, stop, expiry or
+  a change of monitoring status) and otherwise at most every five seconds.
+- Nothing is lost by the wait: each check starts from the stored position and reads
+  the tape again from there. When the tape keeps less than a minute behind that
+  position, progress is written every second as before.
+
 ## 2.9.1 — Unused code removed
 
 - Removed six functions that nothing called any more (a one-off funnel bridge, two
