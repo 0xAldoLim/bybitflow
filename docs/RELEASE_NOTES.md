@@ -1,5 +1,12 @@
 # Release notes
 
+## 2.9.3 — The loop profile names what stalled the loop
+
+- The loop profile showed where time went on average, which does not say what held
+  the loop during its longest stall. It now also reports the longest stalls of each
+  minute (`operational_health.loop_profile.stalls`): how long, the function and line,
+  the task, the stack, and any busy background thread at the time.
+
 ## 2.9.2 — Active setups are no longer rewritten every second
 
 - The lifecycle check wrote every active setup's full record, about 110 KB, once a

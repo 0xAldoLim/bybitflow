@@ -331,7 +331,7 @@ async def monitor(runtime):
     if getattr(runtime.settings, "loop_profile", False):
         from .loop_profile import LoopSampler
 
-        sampler = LoopSampler().start()
+        sampler = LoopSampler().start().attach(loop)
     try:
         while True:
             expected = loop.time() + 1

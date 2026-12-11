@@ -68,6 +68,7 @@ def test_selector_wait_is_idle_and_foreign_code_is_labelled():
         tasks=[],
         callers=[],
         background=[],
+        stalls=[],
     )
 
 
@@ -107,3 +108,41 @@ def test_busy_background_threads_are_named_and_waiting_ones_are_not():
         sampler.close()
     assert got["background"] and got["background"][0][0].startswith("test_loop_profile.spin:")
     assert all("wait" not in name for name, _ in got["background"])
+
+
+async def test_a_stalled_loop_is_reported_with_the_function_that_held_it():
+    import asyncio
+
+    def hold(seconds):
+        time.sleep(seconds)  # Stands in for synchronous work on the loop.
+
+    async def task():
+        hold(0.6)
+
+    sampler = LoopSampler(interval=0.05, package=os.path.dirname(os.path.abspath(__file__))).start()
+    sampler.attach(asyncio.get_running_loop(), period=0.01)
+    try:
+        await asyncio.sleep(0.3)  # Busy with nothing: beats arrive, so no stall.
+        assert sampler.snapshot(reset=False)["stalls"] == []
+        await task()
+        await asyncio.sleep(0.2)
+        stalls = sampler.snapshot()["stalls"]
+    finally:
+        sampler.close()
+    assert len(stalls) == 1
+    stall = stalls[0]
+    assert 350 <= stall["ms"] <= 800
+    assert stall["where"].startswith("test_loop_profile.hold:")
+    assert stall["leaf"].startswith("test_loop_profile.py:hold:")
+    assert stall["stack"][-1].startswith("test_loop_profile.hold:")
+    assert any(name.startswith("test_loop_profile.task:") for name in stall["stack"])
+    assert sampler.snapshot()["stalls"] == []  # Reset with the rest of the minute.
+
+
+def test_without_a_loop_attached_nothing_is_called_a_stall():
+    sampler = LoopSampler(interval=0.02, package=os.path.dirname(os.path.abspath(__file__))).start()
+    try:
+        time.sleep(0.2)
+        assert sampler.snapshot()["stalls"] == []
+    finally:
+        sampler.close()
