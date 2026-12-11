@@ -126,7 +126,6 @@ class Settings(BaseSettings):
     sss_research: bool = False
     research_webhook: SecretStr = SecretStr("")
     monitoring_webhook: SecretStr = SecretStr("")
-    discord_webhook: SecretStr = SecretStr("")
     admin_token: SecretStr = SecretStr("")
     dashboard_url: str = "http://127.0.0.1:8000"
     cooldown_minutes: int = Field(240, ge=15)
@@ -175,7 +174,6 @@ class Settings(BaseSettings):
             exclude={
                 "research_webhook",
                 "monitoring_webhook",
-                "discord_webhook",
                 "admin_token",
                 "ops_webhook",
             },

@@ -279,26 +279,8 @@ def test_horizon_model_chronological_purge_and_reserved_holdout(settings, monkey
     store.close()
 
 
-def test_protected_post_terminal_observation(settings, signal):
-    from bybit_flow.retention import protection_cutoff
-
-    store = Store(settings.data_dir)
-    with store.db:
-        store.db.execute(
-            "INSERT INTO observations VALUES(?,?,?,?)",
-            (
-                signal.id,
-                "FOLLOWING_LATE_OUTCOME",
-                9000,
-                json.dumps({"cursor_ms": 1000000, "terminal_ms": 1000000}),
-            ),
-        )
-    assert protection_cutoff(store, 9000000, 8000000) <= 1000000
-    store.close()
-
-
 @pytest.mark.asyncio
-async def test_same_signal_twice_one_http_and_tests_excluded(settings, signal, notification_clock):
+async def test_same_signal_twice_one_http(settings, signal, notification_clock):
     configured(settings)
     store = Store(settings.data_dir)
     calls = []
@@ -312,9 +294,6 @@ async def test_same_signal_twice_one_http_and_tests_excluded(settings, signal, n
     assert await notifier.send_research(signal) == "sent"
     assert await notifier.send_research(signal) in {"already-attempted", "duplicate-plan-suppressed"}
     assert len(calls) == 1
-    before = delivery_status(store)
-    await notifier.send_connection_test("test", 1000)
-    assert delivery_status(store) == before
     assert "TradingView gateway" not in calls[-1].content.decode()
     store.close()
 

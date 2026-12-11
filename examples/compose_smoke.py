@@ -18,7 +18,7 @@ def specification(root, image):
         args=dict(FLOW_CODE_COMMIT="isolated-smoke")),network_mode="none",init=True,
         environment=dict(FLOW_DATA_DIR="/app/data",FLOW_SCAN_ENABLED="false",FLOW_MACRO_NEWS_ENABLED="false",
             FLOW_ML_ENABLED="false",FLOW_RESEARCH_ALERTS="false",FLOW_RESEARCH_WEBHOOK="",
-            FLOW_MONITORING_WEBHOOK="",FLOW_DISCORD_WEBHOOK="",FLOW_OPS_WEBHOOK="",FLOW_ADMIN_TOKEN="isolated-smoke-only"),
+            FLOW_MONITORING_WEBHOOK="",FLOW_OPS_WEBHOOK="",FLOW_ADMIN_TOKEN="isolated-smoke-only"),
         volumes=["smoke-data:/app/data"],mem_limit="1g",cpus=1,stop_grace_period="30s",
         healthcheck=dict(test=["CMD","python","-c","import urllib.request,base64; r=urllib.request.Request('http://127.0.0.1:8000/healthz'); r.add_header('Authorization','Basic '+base64.b64encode(b'research:isolated-smoke-only').decode()); urllib.request.urlopen(r,timeout=5)"],interval="2s",timeout="6s",retries=30))),volumes={"smoke-data":{}})
 

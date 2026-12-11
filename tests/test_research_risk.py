@@ -5,7 +5,7 @@ import pytest
 from test_market_data import message
 
 from bybit_flow.backtest import PaperPosition, performance
-from bybit_flow.calibration import clustered_statistics, walk_forward_predictions
+from bybit_flow.calibration import clustered_statistics
 from bybit_flow.features import candle_features, pivots, validate_bars
 from bybit_flow.models import Candle, Trade
 from bybit_flow.orderflow import Book
@@ -108,22 +108,3 @@ def test_cluster_uncertainty_uses_independent_weeks():
     assert "ev_ci_r" not in stats
     rows = [{"net_r": 1 if i % 2 else -1, "cluster": i} for i in range(30)]
     assert clustered_statistics(rows, replicates=100) == clustered_statistics(rows, replicates=100)
-
-
-def test_walk_forward_does_not_use_unfinished_future_labels():
-    rows = [
-        dict(
-            entry_ms=i * 100,
-            exit_ms=1000000,
-            family="x",
-            direction="LONG",
-            regime="range",
-            liquidity_bucket="liquid",
-            score=80,
-            cluster=i,
-            net_r=1,
-        )
-        for i in range(30)
-    ]
-    predictions = walk_forward_predictions(rows, min_train=1, purge_ms=0)
-    assert all(p["train_size"] == 0 and p["prediction"] is None for p in predictions)

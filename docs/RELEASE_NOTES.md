@@ -1,5 +1,13 @@
 # Release notes
 
+## 2.9.1 — Unused code removed
+
+- Removed six functions that nothing called any more (a one-off funnel bridge, two
+  retention helpers, a connection-test sender, a thesis comparison and a walk-forward
+  calibration helper), the unused `FLOW_DISCORD_WEBHOOK` setting and one unused style
+  rule, with the tests that covered only them. No behaviour changes. A leftover
+  `FLOW_DISCORD_WEBHOOK` line in an `.env` file is ignored, as it already was.
+
 ## 2.9.0 — Risk on the card, follow-up messages, weekly digest, health alert
 
 Alerts:

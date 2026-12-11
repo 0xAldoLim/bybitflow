@@ -3,7 +3,6 @@
 import hashlib
 import json
 import zipfile
-from pathlib import Path
 
 from .storage import directory_bytes, now_ms
 
@@ -44,61 +43,6 @@ def replayable_boundary(store, oldest=True):
     return None
 
 
-def byte_attribution_sample(store, now, cutoff, limit=200):
-    """Bounded lower-bound byte estimates; categories can overlap."""
-    ranges = protection_ranges(store, now)
-    totals = dict(
-        protected_active_bytes=0,
-        protected_unresolved_ml_bytes=0,
-        protected_lease_bytes=0,
-        finalized_complete_deletable_bytes=0,
-        finalized_incomplete_deletable_bytes=0,
-    )
-    rows = store.db.execute(
-        "SELECT s.payload,p.archive,p.bytes FROM segments s "
-        "LEFT JOIN segment_packs p ON p.segment_id=s.id WHERE NOT EXISTS "
-        "(SELECT 1 FROM kv k WHERE k.key='pruned_segment:'||s.id) "
-        "ORDER BY json_extract(s.payload,'$.max_receipt_ms') DESC LIMIT ?",
-        (limit,),
-    ).fetchall()
-    for payload, archive, packed_bytes in rows:
-        m = json.loads(payload)
-        raw = Path(m["raw"])
-        paths = [raw, raw.with_name(m["id"] + ".manifest.json")]
-        if m.get("parquet"):
-            paths.append(Path(m["parquet"]))
-        size = sum(path.stat().st_size for path in paths if path.is_file())
-        if not size and archive and Path(archive).is_file():
-            size = packed_bytes  # Original member sizes approximate the packed share.
-        if not size:
-            continue
-        start, end = m["min_receipt_ms"], m["max_receipt_ms"]
-        reasons = {reason for a, b, reason in ranges if a <= end and b >= start}
-        for reason, key in (
-            ("active setup", "protected_active_bytes"),
-            ("unresolved primary outcome", "protected_unresolved_ml_bytes"),
-            ("replay/maintenance lease", "protected_lease_bytes"),
-        ):
-            if reason in reasons:
-                totals[key] += size
-        if reasons or end > cutoff:
-            continue
-        classifications = {
-            r[0]
-            for r in store.db.execute(
-                "SELECT json_extract(l.payload,'$.classification') FROM ml_snapshots s "
-                "JOIN ml_labels l ON l.snapshot_id=s.id AND l.policy='prints-v1' "
-                "WHERE s.stage='decision' AND s.decision_ms BETWEEN ? AND ?",
-                (start, end),
-            )
-        }
-        if "incomplete" in classifications:
-            totals["finalized_incomplete_deletable_bytes"] += size
-        elif classifications:
-            totals["finalized_complete_deletable_bytes"] += size
-    return totals
-
-
 def active_evidence_start(signal, now):
     """Retain unprocessed lifecycle tape plus overlap around durable live progress.
 
@@ -117,29 +61,6 @@ def active_evidence_start(signal, now):
         and bool(coverage.get("last_checked_trade_id"))
     )
     return (min(event, receipt) if valid else origin) - 900_000
-
-
-def protection_cutoff(store, now, cutoff):
-    starts = []
-    for (payload,) in store.db.execute(
-        "SELECT payload FROM signals WHERE state NOT IN ('INVALIDATED','EXPIRED','RESOLVED')"
-    ):
-        s = json.loads(payload)
-        starts.append(active_evidence_start(s, now))
-    for row in store.db.execute("SELECT payload FROM observations WHERE status='FOLLOWING_LATE_OUTCOME'"):
-        observation = json.loads(row[0])
-        # Protect unprocessed observation evidence; durable checkpoints move this forward.
-        starts.append(observation.get("cursor_ms", observation.get("terminal_ms", now)) - 900_000)
-    through = store.get("recording_retention", {}).get("through_ms", 0)
-    row = store.db.execute(
-        "SELECT min(s.decision_ms) FROM ml_snapshots s WHERE s.stage='decision' AND s.decision_ms>? AND NOT EXISTS (SELECT 1 FROM ml_labels l WHERE l.snapshot_id=s.id)",
-        (through,),
-    ).fetchone()
-    if row and row[0] is not None:
-        starts.append(row[0] - 900_000)
-    for row in store.db.execute("SELECT start_ms FROM storage_leases WHERE expires_ms>?", (now,)):
-        starts.append(row[0])
-    return min([cutoff] + starts)
 
 
 def storage_status(store, settings):

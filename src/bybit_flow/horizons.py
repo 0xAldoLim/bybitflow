@@ -103,15 +103,3 @@ def assign(signal, name):
     signal.reason = f"{signal.family}: {label[p.setup]} setup in {label[p.context]} context; {label[p.execution]} execution confirmation"
     signal.evidence["research_only_horizon"] = p.research_only
     return signal
-
-
-def same_thesis(a, b, max_age_ms=3_600_000):
-    if (a.source, a.symbol, a.direction, a.family) != (b.source, b.symbol, b.direction, b.family):
-        return False
-    risk = max(abs(a.entry - a.stop), abs(b.entry - b.stop), 1e-12)
-    return (
-        abs(a.created_ms - b.created_ms) <= max_age_ms
-        and abs(a.entry - b.entry) <= 0.2 * risk
-        and abs(a.stop - b.stop) <= 0.2 * risk
-        and abs(a.tp1 - b.tp1) <= 0.3 * risk
-    )

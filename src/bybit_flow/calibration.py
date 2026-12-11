@@ -47,35 +47,6 @@ def clustered_statistics(outcomes, seed=7, replicates=2000):
     }
 
 
-def walk_forward_predictions(rows, min_train=200, purge_ms=14_400_000, bin_width=10):
-    """Expanding-window empirical score bins, stratified by family/direction/regime/liquidity.
-
-    Every label must end before prediction time minus embargo. Sparse strata abstain.
-    Candidate probability estimates stay research-only until independent calibration is evaluated.
-    """
-    ordered = sorted(rows, key=lambda r: r["entry_ms"])
-    predictions = []
-    for row in ordered:
-
-        def key(r):
-            return (
-                r["family"],
-                r["direction"],
-                r["regime"],
-                r["liquidity_bucket"],
-                int(r["score"] // bin_width),
-            )
-
-        train = [r for r in ordered if r["exit_ms"] < row["entry_ms"] - purge_ms and key(r) == key(row)]
-        p = None
-        if len(train) >= min_train and len({r["cluster"] for r in train}) >= 26:
-            p = (sum(r["net_r"] > 0 for r in train) + 1) / (len(train) + 2)
-        predictions.append(
-            dict(entry_ms=row["entry_ms"], prediction=p, outcome=int(row["net_r"] > 0), train_size=len(train))
-        )
-    return predictions
-
-
 def reliability(predictions):
     rows = [r for r in predictions if r["prediction"] is not None]
     if not rows:

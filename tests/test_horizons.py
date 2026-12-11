@@ -6,7 +6,7 @@ import pytest
 from pydantic import SecretStr
 
 from bybit_flow.evidence import factor_context, select_deep
-from bybit_flow.horizons import PROFILES, assign, same_thesis, session_context
+from bybit_flow.horizons import PROFILES, assign, session_context
 from bybit_flow.ml.features import snapshot
 from bybit_flow.models import Candle, Signal
 from bybit_flow.observations import advance, metrics, recommend, start
@@ -129,14 +129,6 @@ def test_new_horizon_second_target_follows_first(signal, direction):
 def test_iana_sessions_dst_overlap(date, expected):
     now = int(datetime.fromisoformat(date).replace(tzinfo=UTC).timestamp() * 1000)
     assert session_context(now)["primary"] == expected
-
-
-def test_thesis_material_difference_not_deduplicated(signal):
-    other = signal.model_copy(deep=True)
-    other.horizon_profile = "SWING"
-    assert same_thesis(signal, other)
-    other.stop = 90
-    assert not same_thesis(signal, other)
 
 
 @pytest.mark.asyncio

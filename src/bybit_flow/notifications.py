@@ -1277,30 +1277,6 @@ class Notifier:
 
         return status
 
-    async def send_connection_test(self, event_id, source_ms):
-
-        if not self.settings.research_alerts:
-            return "disabled"
-
-        secret = self.settings.research_webhook.get_secret_value()
-
-        if not secret:
-            return "dry-run"
-
-        payload = {
-            "allowed_mentions": {"parse": []},
-            "embeds": [
-                {
-                    "title": "CONNECTION TEST · NOT A TRADE",
-                    "description": "NOT A TRADE SIGNAL\nBybitFlow outbound Discord connectivity test. No setup, price recommendation, probability, or execution.",
-                    "timestamp": iso(source_ms),
-                    "footer": {"text": event_id},
-                }
-            ],
-        }
-
-        return await self.deliver("connection-test:" + event_id, None, payload, secret)
-
     def commit_delivery(
         self, key, signal_id, status, message_id, discord_channel_id, u, retry_after, real_initial
     ):

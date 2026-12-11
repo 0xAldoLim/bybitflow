@@ -267,33 +267,3 @@ def import_deliveries(store):
         metric = {"sent": "discord_sent", "uncertain": "discord_uncertain"}.get(state, "discord_rejected")
         emit(store, metric, at_ms, key="http-result:" + key, reason="" if state == "sent" else state.upper())
     store.put("funnel_deliveries_imported", {"at_ms": time.time_ns() // 1000000})
-
-
-def reconcile_stages(store):
-    """Bridge events written by the previous process during additive deployment."""
-    from .models import Signal
-
-    rows = store.db.execute(
-        "SELECT s.id FROM signals s WHERE NOT EXISTS (SELECT 1 FROM funnel_events f WHERE f.event_key='generated:'||s.id)"
-    ).fetchall()
-    with store.db:
-        for (ident,) in rows:
-            s = Signal.model_validate_json(
-                store.db.execute("SELECT payload FROM signals WHERE id=?", (ident,)).fetchone()[0]
-            )
-            emit(store, "candidates_generated", s.created_ms, signal=s, key="generated:" + ident)
-    for state, metric in [
-        ("PENDING CONFIRMATION", "pending_confirmation"),
-        ("CONFIRMED", "confirmed"),
-        ("ALERTED", "alerted"),
-    ]:
-        rows = store.db.execute(
-            "SELECT t.signal_id,min(t.at_ms) FROM transitions t WHERE t.state=? AND NOT EXISTS (SELECT 1 FROM funnel_events f WHERE f.event_key=?||':'||t.signal_id) GROUP BY t.signal_id",
-            (state, metric),
-        ).fetchall()
-        with store.db:
-            for ident, at_ms in rows:
-                s = Signal.model_validate_json(
-                    store.db.execute("SELECT payload FROM signals WHERE id=?", (ident,)).fetchone()[0]
-                )
-                emit(store, metric, at_ms, signal=s, key=metric + ":" + ident)
