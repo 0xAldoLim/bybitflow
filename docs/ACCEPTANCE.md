@@ -326,6 +326,36 @@ Same replay, same protocol, bar at 3.29 for the 101 rules in the report.
 - **The two trade-size families need the live tape.** Their tick test was flat
   on 390 and 437 setups.
 
+## A cap on cost relative to risk: rejected, but it shows where the loss is
+
+Costs are a fixed 15 bps per round trip, so a tight stop pays a large share of
+its risk in costs. The rule keeps a setup only if its planned stop is at least
+150 bps from entry, which caps the cost at 0.10R. One threshold, taken from
+that arithmetic, on each scanner horizon with all families pooled
+(`analysis/cost_cap/rule.py`). The test sample had already been tabulated by
+stop width when the rule was declared; the hold-out had not been looked at.
+Required z after 150 rules: 3.40.
+
+| Horizon | Sample | Setups | +1R first | Plan net per trade, all | Plan net, capped | Verdict |
+|---|---|---:|---:|---:|---:|---|
+| Short intraday | test | 51 of 7,477 | 41.2% | −0.53R | −0.33R | INSUFFICIENT_SAMPLE |
+| Core intraday | test | 3,563 of 18,038 | 50.4% | −0.25R | −0.08R | REJECTED |
+| Core intraday | hold-out | 1,545 of 6,014 | 47.1% | −0.23R | −0.12R | |
+| Swing | test | 4,790 of 6,210 | 49.2% | −0.08R | −0.05R | REJECTED |
+| Swing | hold-out | 1,358 of 2,072 | 51.0% | −0.01R | +0.04R | |
+
+The cap does what the arithmetic says and nothing more. It removes between
+half and two thirds of the loss per trade, and the direction of the kept
+setups is still a coin flip: 50.4% and 49.2% reach +1R first in the test
+sample. The swing hold-out is the only positive figure, +0.04R with a lower
+bound of −0.10R, on a hit rate of 51.0%. No horizon is accepted, and almost no
+short intraday setup has a stop this wide.
+
+What it establishes: for these entries the gross result is close to zero at
+every stop width, and the loss an alert carries is its cost. A wider stop
+makes an alert cheaper to be wrong about. It does not make it right more
+often.
+
 ## What ACCEPTED means
 
 Fixed in `src/bybit_flow/acceptance.py` before results were seen:
