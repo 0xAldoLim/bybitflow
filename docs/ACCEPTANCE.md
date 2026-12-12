@@ -343,6 +343,8 @@ errors. Required z after 152 rules: 3.41.
 | Resting entry at the close | test | 1,500 | 55.2% | +4.03 | +0.06R | −0.07R | REJECTED |
 | Resting entry at the close | hold-out | 509 | 53.6% | +1.64 | +0.04R | −0.17R | |
 
+(Read this section with the next one: the lean did not hold on earlier years.)
+
 This is the first rule whose direction clears the bar on symbols that played
 no part in finding it: 56.2% against a required z of 3.41, with the hold-out
 on the same side at 53.7%. Trading it the other way loses on both samples
@@ -357,6 +359,37 @@ far too uncertain to count.
 What it establishes: the knife catch points the right way more often than
 not, here and on the primary symbols. It does not establish that trading it
 makes money after costs. Every `knife_catch` alert keeps the verdict REJECTED.
+
+## `knife_catch` with resting orders, two earlier years: rejected, and the lean is gone
+
+The replication above left one question: can the lean be kept while paying
+less for it. One rule was declared (`analysis/knife_resting/rule.py`): a
+resting order at the setup bar's close, a resting target at +1R that counts
+only when price trades through it, the published stop, no time limit, with
+maker fees on the entry and on a target exit. It was run on data never used
+for this family at this horizon: the two years before the 365 days the core
+intraday replay reads, on the same 60 large-cap symbols. 4,112 setups, 4,069
+filled, no replay errors. Required z after 153 rules: 3.41.
+
+| Sample | Setups | +1R first | z | Net per trade | Lower bound | Verdict |
+|---|---:|---:|---:|---:|---:|---|
+| Test (2023-12 to 2025-05) | 3,051 | 46.4% | −4.00 | −0.12R | −0.21R | REJECTED |
+| Hold-out (2025-05 to 2025-11) | 1,018 | 48.5% | −0.97 | −0.08R | −0.26R | |
+
+The orders are not the reason. On the same two years the published market
+entry reaches +1R first in 47.3% of 4,107 setups (z −3.42), and counting a
+touch instead of a trade-through changes nothing. By half-year the market
+entry reads 41.6%, 53.6%, 45.5%, 43.5% and 46.6%: one half above a coin flip
+and four below.
+
+So the 56% found twice above was one year, not a property of the setup. The
+primary and the replication samples used different symbols but the same
+twelve months, and crypto symbols move together, so they were not two
+independent confirmations. Over three years the one-hour knife catch has no
+stable direction, and in the earlier two it pointed the wrong way.
+
+The lesson for the protocol: fresh symbols over the same dates are a weak
+test. A lead should be checked on a different period before it is believed.
 
 ## A cap on cost relative to risk: rejected, but it shows where the loss is
 
@@ -454,10 +487,9 @@ What remains worth doing, in order:
 2. ~~Trade less liquid markets.~~ Done above: 40 mid-caps, nothing accepted.
    The one question it raised, fading the core intraday trend pullback with
    resting orders, was declared, tested on fresh symbols and rejected.
-3. **The one-hour knife catch has a direction but not yet a profit.** It
-   replicated on 48 fresh symbols at 56.2% (above). Whether the lean can be
-   kept while paying less for it is an open question; any answer is a new rule
-   to declare and test once, on data not used above.
+3. ~~The one-hour knife catch.~~ Done above: its 56% on fresh symbols was one
+   year. On the two years before it the same setup reached +1R first 47% of
+   the time. There is no open lead among the scanner families.
 4. **Use information that is not in candles.** Liquidation clusters, order-book
    state at decision time and spot-perpetual basis are what the supplied
    microstructure literature actually describes. They need recorded data, which
