@@ -326,6 +326,38 @@ Same replay, same protocol, bar at 3.29 for the 101 rules in the report.
 - **The two trade-size families need the live tape.** Their tick test was flat
   on 390 and 437 setups.
 
+## `knife_catch` on fresh symbols: the direction replicated, the profit did not
+
+The one-hour knife catch was the only scanner family above a coin flip at every
+target size on the twelve primary symbols. It was singled out after those
+results were seen, so it was replayed on the 48 replication symbols, which had
+never been used for it (`analysis/knife_replication/rule.py`, declared before
+the run). Two rules were declared: the market entry as published, and a
+resting order at the setup bar's close. Last 365 days, 2,091 setups, no replay
+errors. Required z after 152 rules: 3.41.
+
+| Rule | Sample | Setups | +1R first | z | Plan net per trade | Lower bound | Verdict |
+|---|---|---:|---:|---:|---:|---:|---|
+| Market entry | test | 1,568 | 56.2% | +4.90 | +0.04R | −0.09R | REJECTED |
+| Market entry | hold-out | 523 | 53.7% | +1.71 | +0.03R | −0.19R | |
+| Resting entry at the close | test | 1,500 | 55.2% | +4.03 | +0.06R | −0.07R | REJECTED |
+| Resting entry at the close | hold-out | 509 | 53.6% | +1.64 | +0.04R | −0.17R | |
+
+This is the first rule whose direction clears the bar on symbols that played
+no part in finding it: 56.2% against a required z of 3.41, with the hold-out
+on the same side at 53.7%. Trading it the other way loses on both samples
+(43.8% and 46.3%), which is what a real lean looks like.
+
+It is still rejected, for one reason. Acceptance requires the test sample's
+net result after costs to be above zero at the lower end of its day-clustered
+range, and it is not: +0.04R with a lower bound of −0.09R. The lean is worth
+about what the trade costs. The hold-out net is positive in both rules but
+far too uncertain to count.
+
+What it establishes: the knife catch points the right way more often than
+not, here and on the primary symbols. It does not establish that trading it
+makes money after costs. Every `knife_catch` alert keeps the verdict REJECTED.
+
 ## A cap on cost relative to risk: rejected, but it shows where the loss is
 
 Costs are a fixed 15 bps per round trip, so a tight stop pays a large share of
@@ -422,7 +454,11 @@ What remains worth doing, in order:
 2. ~~Trade less liquid markets.~~ Done above: 40 mid-caps, nothing accepted.
    The one question it raised, fading the core intraday trend pullback with
    resting orders, was declared, tested on fresh symbols and rejected.
-3. **Use information that is not in candles.** Liquidation clusters, order-book
+3. **The one-hour knife catch has a direction but not yet a profit.** It
+   replicated on 48 fresh symbols at 56.2% (above). Whether the lean can be
+   kept while paying less for it is an open question; any answer is a new rule
+   to declare and test once, on data not used above.
+4. **Use information that is not in candles.** Liquidation clusters, order-book
    state at decision time and spot-perpetual basis are what the supplied
    microstructure literature actually describes. They need recorded data, which
    the recorder can now collect without ever blocking alerts.
