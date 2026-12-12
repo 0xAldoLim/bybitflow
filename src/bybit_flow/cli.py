@@ -106,11 +106,37 @@ def main():
     sub.add_parser("sample-alert")
     ml = sub.add_parser("ml", help="Offline supervised research; use ml --help")
     ml.add_argument("arguments", nargs=argparse.REMAINDER)
+    ticks = sub.add_parser(
+        "ticks", help="Research minute tables from the tick digest; reads part files only, no database"
+    )
+    ticks.add_argument("operation", choices=["status", "features"])
+    ticks.add_argument("--dir", type=Path, default=None, help="Digest directory; default <data_dir>/ticks")
+    ticks.add_argument("--symbol", help="features: symbol, e.g. BTCUSDT")
+    ticks.add_argument("--out", type=Path, help="features: output .npz file")
     args = parser.parse_args()
     if args.command == "review-fills":
         from .fill_review import review
 
         print(json.dumps(review(args.csv), indent=2))
+        return
+    if args.command == "ticks":  # Reads part files only; settings only for the default directory.
+        from . import tick_features
+
+        directory = args.dir or Settings().data_dir / "ticks"
+        if not directory.is_dir():
+            parser.error(f"tick digest directory {directory} does not exist")
+        if not tick_features.part_files(directory):
+            parser.error(f"tick digest directory {directory} holds no part-*.npz files")
+        if args.operation == "status":
+            print(tick_features.render_status(tick_features.status(directory)))
+            return
+        if not args.symbol or not args.out:
+            parser.error("ticks features requires --symbol and --out")
+        try:
+            meta = tick_features.write_features(directory, args.symbol.upper(), args.out)
+        except tick_features.NoTable as exc:
+            parser.error(str(exc))
+        print(json.dumps(meta, indent=2))
         return
     settings = Settings()
     from .observability import configure_logging

@@ -84,6 +84,7 @@ def category_bytes(root):
         models=0,
         maintenance_audit=0,
         research_exports=0,
+        tick_digest=0,
         other=0,
     )
     roots = {
@@ -95,6 +96,7 @@ def category_bytes(root):
         "audit": "maintenance_audit",
         "exports": "research_exports",
         "research": "research_exports",
+        "ticks": "tick_digest",
     }
     for path in root.rglob("*"):
         if not path.is_file() or path.is_symlink():
@@ -228,6 +230,7 @@ def storage_outlook(store, now, budget):
         research_exports_bytes=sizes.get("research_exports", 0),
         maintenance_audit_bytes=sizes.get("maintenance_audit", 0),
         other_permanent_bytes=sizes.get("other", 0),
+        tick_digest_bytes=sizes.get("tick_digest", 0),
         permanent_growth_per_day=permanent_rates,
         sample_coverage=coverage,
         runway_days=runway,

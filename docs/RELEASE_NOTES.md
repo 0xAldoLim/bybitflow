@@ -1,5 +1,35 @@
 # Release notes
 
+## 2.10.0 — Recorded ticks are kept automatically; liquidation and order-book features
+
+Research inputs only. Nothing here is a score, a gate or an alert input.
+
+- **The tick digest runs by itself.** The compact copy of recorded ticks (trades,
+  liquidations, open interest, order-book depth) used to be made by a script someone
+  had to start; raw recordings are pruned after about a day and a half, so anything not
+  digested by then was gone. The maintenance process now digests new recordings every
+  30 minutes into `data/ticks` (`FLOW_TICK_DIGEST`, `FLOW_TICK_DIGEST_MINUTES`). A
+  failure there never affects storage maintenance, scanning or alerts. The existing
+  file format is unchanged, so `analysis/insilico/tick_rules.py` reads old and new
+  files together.
+- **The digest says what it does not have.** Each new file records which stretches of
+  time were actually recorded, the recorder's own gap markers with the window each one
+  covers, and order-book gaps. Unreadable recordings are counted and skipped; a
+  recording that keeps failing is given up on the third attempt instead of holding up
+  everything after it. `tick_digest_health` reports how far behind the digest is, the
+  largest gap seen and whether the recorder has stopped.
+- **It stops at a size limit.** `FLOW_TICK_DIGEST_MAX_GB` (default 4) caps the digest;
+  at the cap it reports `CAPPED` and deletes nothing.
+- **A feature table for research.** `bybit-flow ticks features --symbol SYMBOL --out
+  FILE` writes one row per minute of continuous recording: price and trade flow,
+  liquidations by side with 5, 15 and 60 minute sums, intensity against the trailing
+  day and time since the last burst; order-book depth and imbalance within 5, 10 and
+  25 bps, depth against its trailing hour, pull and refill, and how much of the resting
+  side aggressive flow consumed; open-interest changes; and columns saying which inputs
+  were present. Every value uses only what had happened by the end of its minute. A
+  minute that was not fully recorded has no row, and a stale book or a silent feed is
+  blank, not zero. `bybit-flow ticks status` shows what the digest holds.
+
 ## 2.9.5 — The lifecycle write change from 2.9.2 is withdrawn
 
 - 2.9.2 wrote an active setup at most every five seconds unless something happened to

@@ -1,3 +1,3 @@
 """Alerts-only research. This package has no authenticated exchange operations."""
 
-__version__ = "2.9.5"
+__version__ = "2.10.0"

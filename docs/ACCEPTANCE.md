@@ -265,8 +265,11 @@ What this establishes:
 - **The other seven are not evidence either way.** A 61% hit rate on 48 setups
   from three days is inside what chance produces; so is 36% on 22.
 
-The digest (`analysis/insilico/tick_digest.py`) now keeps a compact copy of the
-ticks that outlives the recorder's pruning. The stopping rule is fixed here so
+The digest keeps a compact copy of the ticks that outlives the recorder's
+pruning. From 2.10.0 the maintenance process makes it by itself, into
+`data/ticks`; `bybit-flow ticks status` shows the symbol-hours and days it
+holds, and `analysis/insilico/tick_digest.py` still writes the same files to
+any directory by hand. The stopping rule is fixed here so
 the accumulating sample is not peeked at: `tick_rules.py` is re-run once,
 unchanged, when the digest holds at least 3,000 symbol-hours across at least 20
 calendar days. That run is the verdict on the seven.

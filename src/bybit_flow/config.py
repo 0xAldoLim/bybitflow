@@ -119,6 +119,12 @@ class Settings(BaseSettings):
     universe: Literal["all", "btc_beta"] = "all"
     universe_min_beta: float = Field(1.0, ge=0)
     universe_min_correlation: float = Field(0.6, ge=-1, le=1)
+    # Keep a compact copy of recorded ticks (trades, liquidations, open interest, order-book
+    # depth) under data/ticks before the raw recordings are pruned. Research input only.
+    tick_digest: bool = True
+    tick_digest_minutes: int = Field(30, ge=5, le=720)
+    # The digest stops growing at this size and says so; nothing is deleted.
+    tick_digest_max_gb: float = Field(4.0, gt=0)
     # Publish, once a minute, which functions the event loop was busy in (operational_health.loop_profile).
     loop_profile: bool = True
     # Insilico: do not open a position just before a session open. 0 turns it off.

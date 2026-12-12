@@ -172,6 +172,111 @@ def error_health(exc):
     )
 
 
+TICK_DIGEST_KEY = "tick_digest_health"
+# The maintenance container has 512 MB and a quarter CPU. A part of 120 segments
+# (about 30 minutes of recording at the 15 s flush) keeps one part's arrays in the
+# tens of megabytes. A call also stops after 20 s and publishes what it read, so a
+# deploy's 30 s stop grace period does not kill it mid-run; the next poll continues.
+TICK_DIGEST_PART_SEGMENTS = 120
+TICK_DIGEST_MAX_SEGMENTS = 240
+TICK_DIGEST_SECONDS = 20
+TICK_DIGEST_SUMMARY = (
+    "segments",
+    "unreadable",
+    "no_manifest",
+    "trades",
+    "parts",
+    "last",
+    "newest_event_ms",
+    "behind_ms",
+    "newest_segment_age_ms",
+    "gaps",
+    "gap_ms",
+    "gaps_total",
+    "gap_max_ms",
+    "last_gap_from_ms",
+    "last_gap_to_ms",
+    "unreadable_total",
+    "last_unreadable",
+    "last_unreadable_ms",
+    "failing_segment",
+    "failing_attempts",
+    "failing_error",
+    "size_bytes",
+    "cap_bytes",
+    "pending",
+    "more",
+)
+
+
+def tick_digest_step(settings, store, *, at_ms=None):
+    """Digest recorded ticks into `<data_dir>/ticks` when due; never raises.
+
+    Due once every `tick_digest_minutes`, and on the next poll while a capped call
+    left segments behind, so the digest keeps pace with the recorder. The status
+    holds counts and an error type only, never exception text or paths.
+    """
+    if not getattr(settings, "tick_digest", False):
+        return None
+    now = now_ms() if at_ms is None else at_ms
+    status = dict(at_ms=now)
+    try:
+        root = Path(settings.data_dir)
+        try:
+            previous = store.get(TICK_DIGEST_KEY) or {}
+        except Exception:
+            previous = {}
+        last_run = previous.get("at_ms") or 0
+        try:
+            # Without a readable status, the digest's own state is the last run's time.
+            last_run = max(last_run, int((root / "ticks" / "state.json").stat().st_mtime * 1000))
+        except OSError:
+            pass
+        interval = getattr(settings, "tick_digest_minutes", 30) * 60_000
+        if not previous.get("more") and 0 <= now - last_run < interval:
+            return None
+        from .tick_digest import OutputUnavailable, digest
+
+        try:
+            summary = digest(
+                root / "segments",
+                root / "ticks",
+                part_segments=TICK_DIGEST_PART_SEGMENTS,
+                max_segments=TICK_DIGEST_MAX_SEGMENTS,
+                max_bytes=getattr(settings, "tick_digest_max_gb", 4.0) * 1e9,
+                time_budget_s=TICK_DIGEST_SECONDS,
+                at_ms=now,
+            )
+        except OutputUnavailable as exc:
+            status.update(state="OUTPUT_UNAVAILABLE", error_type=type(exc.__cause__ or exc).__name__)
+        else:
+            status.update(
+                state="SKIPPED_LOCKED"
+                if summary.get("locked")
+                else "CAPPED"
+                if summary.get("capped")
+                else "CATCHING_UP"
+                if summary["more"]
+                else "DIGESTED",
+                **{k: summary.get(k) for k in TICK_DIGEST_SUMMARY},
+            )
+    except Exception as exc:  # Research sink: a failure is recorded, never raised.
+        status.update(state="ERROR", error_type=type(exc).__name__)
+    if "error_type" in status:
+        try:  # What is stuck and how far behind stays visible through a failed run.
+            from .tick_digest import persistent_fields
+
+            root = Path(settings.data_dir)
+            status.update(persistent_fields(root / "ticks", root / "segments"))
+        except Exception:
+            pass
+    try:
+        store.put(TICK_DIGEST_KEY, status)
+    except Exception:
+        pass  # A busy database must not stop maintenance; the next due run reports again.
+    return status
+
+
 def main():
     from .config import Settings
 
@@ -196,6 +301,8 @@ def main():
                     store.put("capacity_health", result)
                 except sqlite3.OperationalError:
                     pass  # The log remains available when the diagnostic write is busy.
+                # After maintenance has recorded its result; holds no transaction while reading files.
+                tick_digest_step(settings, store)
                 store.close()
         print(json.dumps(result), flush=True)
         time.sleep(30)
