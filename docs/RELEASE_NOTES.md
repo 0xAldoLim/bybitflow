@@ -1,5 +1,12 @@
 # Release notes
 
+## 2.9.5 — The lifecycle write change from 2.9.2 is withdrawn
+
+- 2.9.2 wrote an active setup at most every five seconds unless something happened to
+  it. It was made to cure event-loop stalls that turned out to come from other work on
+  the same machine, and the stalls did not change. The lifecycle check writes every
+  active setup each second again, as it did before.
+
 ## 2.9.4 — Two stalls named by the loop profile are removed
 
 - Quote recording read one stored spread history per market every minute and wrote

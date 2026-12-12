@@ -185,61 +185,10 @@ async def bootstrap(scanner):
     scanner.lifecycle_bootstrapped.set()
 
 
-# What a tick changes when nothing happened to the setup: how far the tape has been read.
-PROGRESS_COVERAGE = frozenset(
-    {"last_checked_trade_id", "last_monitor_ms", "monitor_cursor_event_ms", "monitor_cursor_receipt_ms"}
-)
-PROGRESS_EVIDENCE = frozenset({"latest_observed_price"})
-PROGRESS_WRITE_MS = 5000
-# A tape that keeps less than this behind the stored cursor could drop trades that
-# have been read but not recorded as read; then progress is written every tick.
-TAPE_MARGIN_MS = 60_000
-
-
-def progress_only(stored, signal):
-    """True when the setup differs from its stored record only in read progress.
-
-    A tick re-reads every active setup from the store, so progress that is not written is
-    simply read again from the tape on the next tick: an entry, target or stop found there
-    is a real change and is written at once.
-    """
-    current = signal.model_dump(mode="json")
-    for key, value in current.items():
-        if key == "coverage":
-            ignore = PROGRESS_COVERAGE
-        elif key == "evidence":
-            ignore = PROGRESS_EVIDENCE
-        elif value != stored.get(key):
-            return False
-        else:
-            continue
-        before = stored.get(key) or {}
-        if value.keys() - ignore != before.keys() - ignore:
-            return False
-        if any(value[k] != before[k] for k in value.keys() - ignore):
-            return False
-    return current.keys() == stored.keys()
-
-
-def tape_keeps(tape, stored):
-    cursor = (stored.get("coverage") or {}).get("monitor_cursor_event_ms", stored["created_ms"])
-    return bool(tape) and tape.coverage_start is not None and cursor - tape.coverage_start >= TAPE_MARGIN_MS
-
-
-def progress_interval(settings):
-    # Other loops judge a setup's freshness by its stored progress against trade_stale_ms.
-    return min(PROGRESS_WRITE_MS, getattr(settings, "trade_stale_ms", PROGRESS_WRITE_MS) // 3)
-
-
 async def tick(scanner, now):
-    stored = [p for p in scanner.store.active_signals() if p["source"] != "tradingview"]
-    active = [Signal.model_validate(p) for p in stored]
-    stored = {p["id"]: p for p in stored}
-    written = getattr(scanner, "_progress_written", None)
-    if not isinstance(written, dict):
-        written = scanner._progress_written = {}
-    for ident in [i for i in written if i not in stored]:
-        del written[ident]
+    active = [
+        Signal.model_validate(p) for p in scanner.store.active_signals() if p["source"] != "tradingview"
+    ]
     required = {s.symbol for s in active if s.source == scanner.exchange}
     scanner.store.put(
         "required_candidate_symbols:" + scanner.exchange,
@@ -331,16 +280,8 @@ async def tick(scanner, now):
                         ),
                     )
                 scanner.store.signal(signal, signal.invalidation)
-            elif (
-                0 <= now - written.get(signal.id, 0) < progress_interval(scanner.settings)
-                and tape_keeps(tape, stored[signal.id])
-                and progress_only(stored[signal.id], signal)
-            ):
-                # Writing 100 KB a second per setup for a moved cursor stalls everything else.
-                pass
             else:
                 scanner.store.monitor(signal)
-                written[signal.id] = now
         except Exception as exc:
             unavailable += 1
             scanner.store.put("lifecycle_error:" + signal.id, dict(at_ms=now, error_type=type(exc).__name__))
