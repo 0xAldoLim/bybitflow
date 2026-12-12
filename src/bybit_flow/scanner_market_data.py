@@ -15,6 +15,7 @@ import httpx
 from .exchanges import VenueAPI, market_probe
 from .features import candle_features, validate_bars
 from .horizons import DURATIONS
+from .liquidity import SpreadHistory
 from .native_streams import NativeStreams
 from .recovery import failure_health, success_health
 from .storage import now_ms
@@ -230,7 +231,33 @@ class MarketDataCoordinator:
             for key, value in runtime.oi_series.items()
             if key[0] == runtime.exchange and key[1] in oi_scope
         }
-        updates = []
+        quotes = []
+        # Spread histories stay in memory between samples. Reading and rewriting one stored
+        # row per market every minute held the loop for most of a second, and a history only
+        # changes once per bucket. What is stored is exactly what it was: a sample that
+        # could not be written is forgotten and the history is read from the store again.
+        held = getattr(runtime, "_spread_histories", None)
+        if not isinstance(held, dict):
+            held = runtime._spread_histories = {}
+        keys = {ticker["symbol"]: runtime.spread_key(ticker["symbol"]) for ticker in body["result"]["list"]}
+        wanted = set(keys.values())
+        missing = [key for key in wanted if key not in held]
+        for start in range(0, len(missing), 400):
+            part = missing[start : start + 400]
+            stored = dict(
+                runtime.store.db.execute(
+                    f"SELECT key,payload FROM kv WHERE key IN ({','.join('?' * len(part))})", part
+                )
+            )
+            for key in part:
+                text = stored.get(key)
+                held[key] = SpreadHistory(
+                    json.loads(text) if text else [],
+                    bucket_ms=runtime.settings.spread_bucket_seconds * 1000,
+                    window_ms=runtime.settings.spread_window_minutes * 60_000,
+                )
+        for key in [key for key in held if key not in wanted]:
+            del held[key]
         for ticker in body["result"]["list"]:
             symbol = ticker["symbol"]
             if symbol in runtime.context:
@@ -259,20 +286,37 @@ class MarketDataCoordinator:
                     ticker.get("openInterestValue"),
                 )
                 runtime.store.put(f"v8_oi:{runtime.exchange}:{symbol}", list(series))
-            history = runtime.spread_history(symbol)
-            history.add(
-                int(ticker.get("observed_ms", body["time"])),
-                receipt,
-                float(ticker.get("bid1Price") or 0),
-                float(ticker.get("ask1Price") or 0),
+            quotes.append(
+                (
+                    keys[symbol],
+                    int(ticker.get("observed_ms", body["time"])),
+                    float(ticker.get("bid1Price") or 0),
+                    float(ticker.get("ask1Price") or 0),
+                )
             )
-            updates.append((runtime.spread_key(symbol), json.dumps(history.export())))
-        with runtime.store.db:
-            runtime.store.db.executemany("INSERT OR REPLACE INTO kv VALUES(?,?)", updates)
+        changed = {}
+        try:
+            for key, observed, bid, ask in quotes:
+                history = held[key]
+                bucket = receipt // history.bucket_ms
+                before = history.rows.get(bucket)
+                history.add(observed, receipt, bid, ask)
+                if history.rows.get(bucket) is not before:  # add() replaces the row it changes.
+                    changed[key] = history
+            if changed:
+                with runtime.store.db:
+                    runtime.store.db.executemany(
+                        "INSERT OR REPLACE INTO kv VALUES(?,?)",
+                        [(key, json.dumps(history.export())) for key, history in changed.items()],
+                    )
+        except BaseException:
+            for key in changed:
+                held.pop(key, None)
+            raise
         runtime.store.put(
             "quote_health",
             success_health(receipt)
-            | {"event_ms": int(body["time"]), "symbols": len(updates), "status": "observed"},
+            | {"event_ms": int(body["time"]), "symbols": len(keys), "status": "observed"},
         )
 
     async def quote_loop(self):

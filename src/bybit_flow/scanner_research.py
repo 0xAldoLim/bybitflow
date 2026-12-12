@@ -241,7 +241,10 @@ class ResearchScheduler:
                     from collections import defaultdict
 
                     groups = defaultdict(list)
-                    for ident, raw in rows:
+                    for index, (ident, raw) in enumerate(rows):
+                        if index % 10 == 9:
+                            # Up to a thousand large records: let the loop run in between.
+                            await asyncio.sleep(0)
                         p = json.loads(raw)
                         groups[(p["signal"]["source"], p["signal"]["symbol"])].append((ident, p))
                     for (source, symbol), group in groups.items():

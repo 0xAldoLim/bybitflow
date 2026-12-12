@@ -24,7 +24,7 @@
   "scanner_market_data.optional_rest": "1db86399f04ccb0473da3221b53b035e9dd9ca7206f27d3d409bdffaa9bf9ad0",
   "scanner_market_data.cached_features": "4f206d5e29cb21dfdd439d5678d83b1835653a2efa29576a307edcb41ba92500",
   "scanner_market_data.cached_derivative_history": "bc0850f0b9b1b751a5932ded884e5afc5723ee6bdb01149647003d21a7897edd",
-  "scanner_market_data.record_quotes": "fde0f538fb9d336a0480436cb9bf3dda9bdaaf98d5b8f7b80c05bb5267639e83",
+  "scanner_market_data.record_quotes": "4d3adb3cdafcd7f8f4a55db2dc689532b9a6a13a421cbade6398dbd9fde049f7",
   "scanner_market_data.quote_loop": "9861e2ab752aaeb5279bdb04e203581c135ace0fdb7355bab7ec94f3de1e8a12",
   "scanner_market_data.source_watchdog": "bf4d3629b7f84ad65ae130c5659b29d59d18fc25124b1f912647dc3083dcb50d",
   "scanner_market_data.clock_loop": "9d3879a68ce95cdc86b2722d85f86089e9f639c781d9c88e018413a14996f7a7",

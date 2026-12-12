@@ -1,5 +1,15 @@
 # Release notes
 
+## 2.9.4 — Two stalls named by the loop profile are removed
+
+- Quote recording read one stored spread history per market every minute and wrote
+  every one back, changed or not. The histories now stay in memory and a history is
+  written when it gains an observation, about once every five minutes. What is stored
+  is unchanged, including after a failed write: the sample is forgotten and the history
+  is read from the store again.
+- The research loop decoded up to a thousand stored observations in one stretch. It now
+  lets other work run in between.
+
 ## 2.9.3 — The loop profile names what stalled the loop
 
 - The loop profile showed where time went on average, which does not say what held

@@ -274,3 +274,108 @@ def test_symbol_validation_still_rejects_unsafe_or_noncanonical_aliases():
     ):
         with pytest.raises(ValueError, match="canonical USDT perpetual"):
             symbol_id(symbol, "binance")
+
+
+async def test_spread_histories_are_read_once_and_written_only_when_they_change(settings):
+    from bybit_flow.liquidity import SpreadHistory
+    from bybit_flow.scanner import Scanner
+    from bybit_flow.storage import Recorder
+
+    store = Store(settings.data_dir)
+    scanner = Scanner(settings, store, Recorder(store, settings))
+    key = scanner.spread_key("BTCUSDT")
+    earlier = SpreadHistory()
+    earlier.add(1_000_000, 1_000_000, 99.0, 101.0)
+    store.put(key, earlier.export())  # A history from before this process started.
+
+    def quotes(at, bid="99", ask="101"):
+        ticker = dict(symbol="BTCUSDT", bid1Price=bid, ask1Price=ask, observed_ms=at)
+        other = dict(symbol="NEWUSDT", bid1Price="9.9", ask1Price="10.1", observed_ms=at)
+        scanner.record_quotes({"time": at, "result": {"list": [ticker, other]}}, at)
+
+    statements = []
+    store.db.set_trace_callback(lambda sql: statements.append(sql) if "kv" in sql else None)
+    spreads = lambda verb: [s for s in statements if s.lstrip().startswith(verb) and "spreads" in s]  # noqa: E731
+    try:
+        quotes(1_310_000)  # A new five-minute bucket for both markets.
+        assert len(spreads("SELECT")) == 1 and len(spreads("INSERT")) == 2
+        expected = SpreadHistory(earlier.export())
+        expected.add(1_310_000, 1_310_000, 99.0, 101.0)
+        assert store.get(key) == expected.export() and len(store.get(key)) == 2
+        assert scanner.spread_history("BTCUSDT").export() == expected.export()
+        assert store.get("quote_health")["symbols"] == 2
+
+        statements.clear()
+        quotes(1_370_000, bid="98", ask="102")  # Same bucket a minute later: nothing changes.
+        assert spreads("SELECT") == [] and spreads("INSERT") == []
+        assert store.get(key) == expected.export()
+        assert store.get("quote_health")["symbols"] == 2
+
+        statements.clear()  # The checks above read the store themselves.
+        quotes(1_610_000)  # The next bucket: written again, still without reading.
+        assert spreads("SELECT") == [] and len(spreads("INSERT")) == 2
+        assert len(store.get(key)) == 3
+
+        # A market that stops being quoted is dropped from memory, and read again if it returns.
+        ticker = dict(symbol="BTCUSDT", bid1Price="99", ask1Price="101", observed_ms=1_670_000)
+        scanner.record_quotes({"time": 1_670_000, "result": {"list": [ticker]}}, 1_670_000)
+        assert set(scanner._spread_histories) == {key}
+    finally:
+        store.db.set_trace_callback(None)
+        await scanner.stop()
+        store.close()
+
+
+async def test_a_failed_spread_write_is_tried_again_on_the_next_sample(settings, monkeypatch):
+    import sqlite3
+
+    from bybit_flow.scanner import Scanner
+    from bybit_flow.storage import Recorder
+
+    store = Store(settings.data_dir)
+    scanner = Scanner(settings, store, Recorder(store, settings))
+    ticker = dict(symbol="BTCUSDT", bid1Price="99", ask1Price="101", observed_ms=2_000_000)
+    body = {"time": 2_000_000, "result": {"list": [ticker]}}
+    real, fail = store.db.executemany, [True]
+
+    def executemany(sql, rows):
+        if fail[0]:
+            raise sqlite3.OperationalError("database is locked")
+        return real(sql, rows)
+
+    monkeypatch.setattr(store.db, "executemany", executemany)
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            scanner.record_quotes(body, 2_000_000)
+        assert store.get(scanner.spread_key("BTCUSDT"), []) == []
+        fail[0] = False
+        scanner.record_quotes(body, 2_030_000)  # Same bucket, read from the store again.
+        rows = store.get(scanner.spread_key("BTCUSDT"))
+        # The sample that could not be written is gone; this one is the bucket's observation.
+        assert len(rows) == 1 and rows[0]["known_ms"] == 2_030_000
+    finally:
+        await scanner.stop()
+        store.close()
+
+
+async def test_an_unusable_quote_is_replaced_by_a_later_good_one_in_the_same_bucket(settings):
+    from bybit_flow.scanner import Scanner
+    from bybit_flow.storage import Recorder
+
+    store = Store(settings.data_dir)
+    scanner = Scanner(settings, store, Recorder(store, settings))
+    key = scanner.spread_key("BTCUSDT")
+
+    def quote(at, bid, ask):
+        ticker = dict(symbol="BTCUSDT", bid1Price=bid, ask1Price=ask, observed_ms=at)
+        scanner.record_quotes({"time": at, "result": {"list": [ticker]}}, at)
+        return store.get(key)
+
+    try:
+        assert quote(3_000_000, "0", "101")[0]["bps"] is None  # No bid: recorded as unknown.
+        rows = quote(3_060_000, "99", "101")
+        assert len(rows) == 1 and rows[0]["known_ms"] == 3_060_000 and rows[0]["bps"] == 200.0
+        assert quote(3_120_000, "98", "102") == rows  # A known bucket is not replaced.
+    finally:
+        await scanner.stop()
+        store.close()
