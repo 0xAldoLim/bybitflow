@@ -1,6 +1,7 @@
 """The tick digest keeps a durable compact copy of recorded ticks; it never loses or duplicates."""
 
 import glob
+import hashlib
 import json
 import os
 import sqlite3
@@ -188,6 +189,15 @@ def test_digest_signs_deduplicates_and_keeps_every_record_kind(tmp_path):
         failing_segment=None,
         failing_attempts=0,
         failing_error=None,
+        # The test manifest states no `parquet_sha256`: digested, counted unverified.
+        verified=0,
+        checksum_mismatch=0,
+        unverified=1,
+        verified_total=0,
+        checksum_mismatch_total=0,
+        last_checksum_mismatch=None,
+        last_checksum_mismatch_ms=None,
+        unverified_total=1,
         capped=False,
         size_bytes=summary["size_bytes"],
         cap_bytes=None,
@@ -233,11 +243,19 @@ def test_digest_signs_deduplicates_and_keeps_every_record_kind(tmp_path):
     assert data["cv|from"].dtype == data["cv|to"].dtype == np.int64
     assert (data["cv|from"].tolist(), data["cv|to"].tolist()) == ([986_000], [1_000_000])
     assert data["cv|gap_ms"].tolist() == [tick_digest.COVERAGE_GAP_MS] == [60_000]
+    published = (out / "part-1000000-1000000.npz").read_bytes()
     assert json.loads((out / "state.json").read_text()) == tick_digest.STATE_FIELDS | {
         "last": first,
         "newest_event_ms": 1400,
         "coverage_to_ms": 1_000_000,
         "coverage_segment": first,
+        "unverified_total": 1,
+        "part_sha256": {
+            "part-1000000-1000000.npz": {
+                "sha256": hashlib.sha256(published).hexdigest(),
+                "bytes": len(published),
+            }
+        },
     }
 
 
@@ -1043,3 +1061,293 @@ def test_marker_without_a_stated_window_covers_the_silence_and_the_resume_tail(t
     assert data["gp|binance|BTCUSDT|to"].tolist() == [t0 + 230_000 + tick_digest.RESUME_MS]
     assert data["gp|binance|ETHUSDT|from"].tolist() == [t0 + 1_000]
     assert data["gp|binance|ETHUSDT|to"].tolist() == [t0 + 2_000]
+
+
+# Integrity: the recorder states the parquet's SHA-256; the digest verifies it and records its parts'.
+
+
+def sealed(directory, name):
+    """Add the recorder's `parquet_sha256` to a test segment's manifest."""
+    manifest_path = directory / f"{name}.manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["parquet_sha256"] = hashlib.sha256((directory / f"{name}.parquet").read_bytes()).hexdigest()
+    manifest_path.write_text(json.dumps(manifest))
+    return name
+
+
+def flip_byte(path, at=None):
+    data = bytearray(path.read_bytes())
+    at = len(data) // 2 if at is None else at
+    data[at] ^= 0x01
+    path.write_bytes(bytes(data))
+
+
+def test_verified_segment_is_digested_and_counted_verified(tmp_path):
+    segments = tmp_path / "segments"
+    names = [sealed(segments, n) for n in series(segments, 0, 2)]
+    tail(segments, 1_000_000 + 2 * STEP)
+    summary = tick_digest.digest(segments, tmp_path / "ticks")
+    assert (summary["verified"], summary["unverified"], summary["checksum_mismatch"]) == (2, 0, 0)
+    assert (summary["verified_total"], summary["unverified_total"], summary["checksum_mismatch_total"]) == (
+        2,
+        0,
+        0,
+    )
+    assert summary["last"] == names[-1] and summary["unreadable"] == 0
+    assert union(tmp_path / "ticks")["tr|bybit|BTCUSDT|t"].tolist() == [1_000_000, 1_015_000]
+
+
+def test_flipped_byte_skips_the_segment_at_once_and_leaves_a_hole(tmp_path, monkeypatch):
+    segments = tmp_path / "segments"
+    names = [sealed(segments, n) for n in series(segments, 0, 4)]
+    tail(segments, 1_000_000 + 4 * STEP)
+    flip_byte(segments / f"{names[1]}.parquet")
+    before = {p.name: (p.stat().st_mtime_ns, p.read_bytes()) for p in segments.iterdir()}
+    out = tmp_path / "ticks"
+    summary = tick_digest.digest(segments, out, part_segments=2)
+    assert {p.name: (p.stat().st_mtime_ns, p.read_bytes()) for p in segments.iterdir()} == before
+    assert (summary["checksum_mismatch"], summary["unreadable"], summary["verified"]) == (1, 1, 3)
+    record = dict(
+        checksum_mismatch_total=1,
+        last_checksum_mismatch=names[1],
+        last_checksum_mismatch_ms=1_015_000,
+        unreadable_total=1,
+        last_unreadable=names[1],
+        last_unreadable_ms=1_015_000,
+    )
+    assert {k: summary[k] for k in record} == record
+    # Not retried: wrong bytes are not transient; later segments are digested in the same run.
+    assert summary["failing_segment"] is None and summary["failing_attempts"] == 0
+    assert summary["last"] == names[-1]
+    data = union(out)
+    assert data["tr|bybit|BTCUSDT|t"].tolist() == [1_000_000, 1_030_000, 1_045_000]
+    # Its receipts (1_001_000..1_015_000) are a hole: the next interval never touches the first.
+    assert merged_coverage(data) == [[986_000, 1_000_000], [1_016_000, 1_045_000]]
+    again = tick_digest.digest(segments, out)
+    assert again["segments"] == 0 and {k: again[k] for k in record} == record
+
+
+def test_mismatch_never_reaches_the_parquet_reader(tmp_path, monkeypatch):
+    segments = tmp_path / "segments"
+    names = [sealed(segments, n) for n in series(segments, 0, 2)]
+    tail(segments, 1_000_000 + 2 * STEP)
+    flip_byte(segments / f"{names[0]}.parquet")
+    read, calls = tick_digest.pq.read_table, []
+
+    def spy(source, **kwargs):
+        calls.append(source)
+        return read(source, **kwargs)
+
+    monkeypatch.setattr(tick_digest.pq, "read_table", spy)
+    summary = tick_digest.digest(segments, tmp_path / "ticks")
+    assert summary["checksum_mismatch"] == 1 and len(calls) == 1  # Only the intact segment is parsed.
+
+
+def test_manifest_without_a_usable_hash_is_digested_and_counted_unverified(tmp_path):
+    segments = tmp_path / "segments"
+    plain = series(segments, 0, 1)[0]  # No `parquet_sha256`: recorded before the key existed.
+    unusable = []
+    for at, value in ((1_015_000, "not hex"), (1_030_000, "abc123"), (1_045_000, None)):
+        name = segment(segments, at, [trade(at, f"odd{at}")])
+        manifest = json.loads((segments / f"{name}.manifest.json").read_text())
+        (segments / f"{name}.manifest.json").write_text(json.dumps(manifest | {"parquet_sha256": value}))
+        unusable.append(name)
+    tail(segments, 1_060_000)
+    summary = tick_digest.digest(segments, tmp_path / "ticks")
+    assert (summary["unverified"], summary["verified"], summary["checksum_mismatch"]) == (4, 0, 0)
+    assert summary["unverified_total"] == 4 and summary["unreadable"] == 0
+    assert summary["last"] == unusable[-1] and plain < unusable[0]
+    assert union(tmp_path / "ticks")["tr|bybit|BTCUSDT|t"].tolist() == [
+        1_000_000,
+        1_015_000,
+        1_030_000,
+        1_045_000,
+    ]
+
+
+def test_old_state_without_integrity_keys_loads_and_counts_from_zero(tmp_path):
+    segments = tmp_path / "segments"
+    names = [sealed(segments, n) for n in series(segments, 0, 3)]
+    tail(segments, 1_000_000 + 3 * STEP)
+    out = tmp_path / "ticks"
+    out.mkdir()
+    old = {
+        k: v for k, v in tick_digest.STATE_FIELDS.items() if k not in ("verified_total", "unverified_total")
+    }
+    old = {k: v for k, v in old.items() if "checksum" not in k and k != "part_sha256"}
+    (out / "state.json").write_text(json.dumps(old | {"last": names[0], "unreadable_total": 4}))
+    summary = tick_digest.digest(segments, out)
+    assert summary["segments"] == 2 and summary["verified_total"] == 2 and summary["unreadable_total"] == 4
+    assert summary["checksum_mismatch_total"] == 0 and summary["last_checksum_mismatch"] is None
+    assert summary["unverified_total"] == 0
+    assert tick_digest.persistent_fields(out)["verified_total"] == 2
+
+
+def recorded_parts(out):
+    return json.loads((out / "state.json").read_text())["part_sha256"]
+
+
+def test_part_hash_is_recorded_and_survives_later_runs(tmp_path):
+    segments = tmp_path / "segments"
+    series(segments, 0, 2)
+    tail(segments, 1_000_000 + 2 * STEP)
+    out = tmp_path / "ticks"
+    tick_digest.digest(segments, out)
+    first = recorded_parts(out)
+    assert list(first) == ["part-1000000-1015000.npz"]
+    data = (out / "part-1000000-1015000.npz").read_bytes()
+    assert first["part-1000000-1015000.npz"] == dict(sha256=hashlib.sha256(data).hexdigest(), bytes=len(data))
+    series(segments, 5, 2)  # The old tail becomes digestible, and a new tail arrives.
+    tail(segments, 1_000_000 + 7 * STEP)
+    tick_digest.digest(segments, out)  # A new run (a restarted process) keeps the earlier record.
+    later = recorded_parts(out)
+    assert len(later) == 2 and later["part-1000000-1015000.npz"] == first["part-1000000-1015000.npz"]
+    for name, entry in later.items():
+        data = (out / name).read_bytes()
+        assert entry == dict(sha256=hashlib.sha256(data).hexdigest(), bytes=len(data))
+
+
+def test_crash_after_the_part_is_placed_keeps_its_hash(tmp_path, monkeypatch):
+    segments = tmp_path / "segments"
+    series(segments, 0, 2)
+    tail(segments, 1_000_000 + 2 * STEP)
+    write_state = tick_digest._write_state
+
+    def crash_on_advance(path, state):
+        if "pending" not in state and state["last"]:
+            raise RuntimeError("power lost")
+        write_state(path, state)
+
+    monkeypatch.setattr(tick_digest, "_write_state", crash_on_advance)
+    with pytest.raises(RuntimeError):
+        tick_digest.digest(segments, tmp_path / "ticks")
+    monkeypatch.undo()
+    out = tmp_path / "ticks"
+    pending = json.loads((out / "state.json").read_text())["pending"]
+    assert pending["part"] in pending["state"]["part_sha256"]  # Durable before the part moved.
+    assert tick_digest.digest(segments, out)["segments"] == 0  # Adopted, not redone.
+    data = (out / pending["part"]).read_bytes()
+    assert recorded_parts(out)[pending["part"]]["sha256"] == hashlib.sha256(data).hexdigest()
+
+
+def test_crash_before_the_part_is_placed_redoes_it_with_a_hash(tmp_path, monkeypatch):
+    segments = tmp_path / "segments"
+    series(segments, 0, 2)
+    tail(segments, 1_000_000 + 2 * STEP)
+    real = os.replace
+
+    def replace(src, dst):
+        if str(src).endswith(".npz.tmp"):
+            raise RuntimeError("power lost")
+        real(src, dst)
+
+    monkeypatch.setattr(tick_digest.os, "replace", replace)
+    with pytest.raises(RuntimeError):
+        tick_digest.digest(segments, tmp_path / "ticks")
+    monkeypatch.undo()
+    out = tmp_path / "ticks"
+    assert not list(out.glob("part-*.npz"))
+    redo = tick_digest.digest(segments, out)
+    assert redo["segments"] == 2
+    assert sorted(os.listdir(out)) == ["part-1000000-1015000.npz", "state.json"]
+    data = (out / "part-1000000-1015000.npz").read_bytes()
+    assert recorded_parts(out) == {
+        "part-1000000-1015000.npz": dict(sha256=hashlib.sha256(data).hexdigest(), bytes=len(data))
+    }
+
+
+def test_maintenance_status_reports_the_integrity_counts(settings):
+    segments = settings.data_dir / "segments"
+    names = [sealed(segments, n) for n in series(segments, 0, 2)]
+    series(segments, 2, 1)  # One unverified segment.
+    tail(segments, 1_000_000 + 3 * STEP)
+    flip_byte(segments / f"{names[0]}.parquet")
+    store = Store(settings.data_dir)
+    status = capacity.tick_digest_step(digest_settings(settings), store, at_ms=now_ms())
+    expected = dict(
+        verified=1,
+        checksum_mismatch=1,
+        unverified=1,
+        verified_total=1,
+        checksum_mismatch_total=1,
+        last_checksum_mismatch=names[0],
+        last_checksum_mismatch_ms=1_000_000,
+        unverified_total=1,
+        unreadable_total=1,
+    )
+    assert {k: status[k] for k in expected} == expected
+    assert {k: store.get("tick_digest_health")[k] for k in expected} == expected
+    store.close()
+
+
+def test_recorder_states_the_parquet_hash_and_the_digest_verifies_it(settings):
+    from bybit_flow.storage import Recorder
+
+    store = Store(settings.data_dir)
+    recorder = Recorder(store, settings)
+    base = 1_800_000_000_000
+    for i in range(5):
+        at = base + i * STEP
+        recorder.flush(
+            [
+                dict(
+                    source="control/subscribed",
+                    symbol="BTCUSDT",
+                    receipt_ms=at,
+                    event_ms=at,
+                    schema_version=1,
+                    complete=True,
+                    payload=json.dumps({"symbols": ["BTCUSDT"]}),
+                )
+            ]
+        )
+    segments = settings.data_dir / "segments"
+    manifests = sorted(segments.glob("*.manifest.json"))
+    assert len(manifests) == 5
+    for path in manifests:
+        manifest = json.loads(path.read_text())
+        parquet = (segments / (manifest["id"] + ".parquet")).read_bytes()
+        assert manifest["parquet_sha256"] == hashlib.sha256(parquet).hexdigest()
+        stored = store.db.execute("SELECT payload FROM segments WHERE id=?", (manifest["id"],)).fetchone()
+        assert json.loads(stored[0]) == manifest
+    summary = tick_digest.digest(segments, settings.data_dir / "ticks")
+    assert (summary["segments"], summary["verified"], summary["unverified"]) == (2, 2, 0)
+    store.close()
+
+
+def test_completeness_accepts_new_manifests_and_old_ones_without_the_parquet_hash(settings):
+    from bybit_flow.ml.completeness import EvidenceReader
+    from bybit_flow.storage import Recorder
+
+    store = Store(settings.data_dir)
+    recorder = Recorder(store, settings)
+    base = 1_800_000_000_000
+    for i in range(2):
+        at = base + i * STEP
+        recorder.flush(
+            [
+                dict(
+                    source="control/subscribed",
+                    symbol="ALL",
+                    receipt_ms=at,
+                    event_ms=at,
+                    schema_version=1,
+                    complete=True,
+                    payload="{}",
+                )
+            ]
+        )
+    rows = [json.loads(r[0]) for r in store.db.execute("SELECT payload FROM segments ORDER BY id")]
+    new, old = rows
+    assert "parquet_sha256" in new
+    # A segment recorded before the key existed: neither the sidecar nor the stored row has it.
+    old.pop("parquet_sha256")
+    sidecar = settings.data_dir / "segments" / f"{old['id']}.manifest.json"
+    sidecar.write_text(json.dumps(old, indent=2))
+    with store.db:
+        store.db.execute("UPDATE segments SET payload=? WHERE id=?", (json.dumps(old), old["id"]))
+    reader = EvidenceReader(store, set())
+    for manifest in (new, old):
+        value = reader.read(manifest, None)
+        assert value["valid"] and value["reason"] is None, value
+    store.close()

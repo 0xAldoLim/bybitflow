@@ -499,3 +499,80 @@ def test_api_tolerates_values_of_the_wrong_type(settings):
         response = client.get("/api/ticks")
         assert response.status_code == 200
         assert response.json()["digest"] is None and response.json()["progress"] is None
+
+
+# Integrity: parts with a hash in the digest's state.json are checked before they are read.
+
+
+def record_hashes(d, names):
+    """Record the parts' current SHA-256 and size as the digest does (`state.json`, `part_sha256`)."""
+    import hashlib
+
+    recorded = {}
+    for name in names:
+        data = (d / name).read_bytes()
+        recorded[name] = dict(sha256=hashlib.sha256(data).hexdigest(), bytes=len(data))
+    (d / "state.json").write_text(json.dumps({"last": "", "part_sha256": recorded}))
+
+
+def rewrite(path):
+    """The same part rewritten with other prices: still a valid npz, no longer the recorded bytes."""
+    with np.load(path) as z:
+        arrays = {k: z[k] for k in z.files}
+    arrays = {k: (v * 2 if k.endswith("|p") else v) for k, v in arrays.items()}
+    np.savez_compressed(path, **arrays)
+
+
+def test_legacy_parts_without_hashes_are_read_and_counted_unverified(tmp_path):
+    d = digest_dir(tmp_path)
+    got = tick_progress.update(d)
+    assert (got["parts_read"], got["unreadable_parts"]) == (4, 0)
+    assert (got["parts_unverified"], got["parts_checksum_mismatch"]) == (4, 0)
+    assert got["symbol_hours"] == cli(d)["symbol_hours"]
+
+
+def test_mismatching_part_is_unreadable_with_its_cause_and_matches_the_command(tmp_path):
+    d = digest_dir(tmp_path)
+    names = ["part-1-2.npz", "part-3-4.npz", "part-5-6.npz", "part-7-8.npz"]
+    record_hashes(d, names)
+    rewrite(d / "part-5-6.npz")
+    got = tick_progress.update(d)
+    assert (got["unreadable_parts"], got["parts_checksum_mismatch"], got["parts_unverified"]) == (1, 1, 0)
+    assert got["symbol_hours"] == cli(d)["symbol_hours"]  # The command skips it too.
+    assert got["state"] == "MEASURED"
+    cache = json.loads((d / tick_progress.CACHE).read_text())
+    assert cache["parts"]["part-5-6.npz"][2] == tick_progress.MISMATCH
+
+
+def test_cache_does_not_hide_a_hash_recorded_after_the_part_was_read(tmp_path, monkeypatch):
+    d = digest_dir(tmp_path)
+    first = tick_progress.update(d)
+    assert first["parts_unverified"] == 4 and first["parts_checksum_mismatch"] == 0
+    names = ["part-1-2.npz", "part-3-4.npz", "part-5-6.npz", "part-7-8.npz"]
+    record_hashes(d, names)
+    # The part itself is untouched (same size and time); only the record now disagrees with its
+    # bytes. The cached "read" made before the record existed must not survive.
+    record = json.loads((d / "state.json").read_text())
+    record["part_sha256"]["part-5-6.npz"]["sha256"] = "0" * 64
+    (d / "state.json").write_text(json.dumps(record))
+    opened = counted(monkeypatch)
+    got = tick_progress.update(d)
+    assert sorted(opened) == ["part-1-2.npz", "part-3-4.npz", "part-7-8.npz"]  # Re-read, mismatch not opened.
+    assert (got["unreadable_parts"], got["parts_checksum_mismatch"], got["parts_unverified"]) == (1, 1, 0)
+    assert got["symbol_hours"] == cli(d)["symbol_hours"]
+
+
+def test_maintenance_stores_the_part_integrity_counts(settings):
+    d = digest_dir(settings.data_dir)
+    record_hashes(d, ["part-1-2.npz", "part-3-4.npz"])
+    rewrite(d / "part-3-4.npz")
+    (settings.data_dir / "segments").mkdir()
+    store = Store(settings.data_dir)
+    capacity.tick_digest_step(digest_settings(settings), store, at_ms=NOW)
+    stored = store.get(capacity.TICK_PROGRESS_KEY)
+    assert (stored["parts_checksum_mismatch"], stored["parts_unverified"], stored["unreadable_parts"]) == (
+        1,
+        2,
+        1,
+    )
+    store.close()

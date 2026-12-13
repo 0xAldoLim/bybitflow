@@ -166,7 +166,11 @@ function deliveredView(card, days) {
   const rows = (group) => Object.entries(card[group] || {});
   return panel("Delivered alerts", head + `<p>${escape(accepted)}</p>` + scoreTable("Totals", [], card.all) + `<p class="muted">${escape(card.net_r_note)}</p>`, `Last ${days} days`) +
     panel("By family", scoreTable("Family", rows("by_family"))) +
-    panel("By grade", scoreTable("Grade", rows("by_tier"))) +
+    panel("By grade", scoreTable("Grade", rows("by_tier")), "Setup Score") +
+    (rows("by_outcome_grade").length
+      ? panel("By outcome grade", scoreTable("Outcome grade", rows("by_outcome_grade")) +
+          `<p class="muted">The grade each alert stored when it was sent. A better grade should show a better average; small counts can break the order.</p>`, "Measured in replay")
+      : "") +
     panel("By symbol", scoreTable("Symbol", rows("by_symbol"))) +
     panel("Live record beside the acceptance replay", `<p class="muted">${escape(card.rule_comparison_note)}</p>` + ruleTable(card.rule_comparison || {}), "Different definitions · not comparable rates");
 }

@@ -27,6 +27,17 @@ read again. Each call reads at most `max_parts` new parts and stops after
 remain), so a partial total never exceeds the complete one. A part whose reads fail
 with an OSError is retried on later calls and counted unreadable after
 FAILURE_ATTEMPTS consecutive failures, until its size or modification time changes.
+
+Integrity. The cache also keeps, per part, the SHA-256 the digest recorded for it
+when the part was read (`state.json`, `part_sha256`; None for parts written before
+the digest recorded them). A part with a recorded hash is hashed before it is read; when its bytes
+differ it is not read, counts in `unreadable_parts` like a part that fails to load,
+and also in `parts_checksum_mismatch`. A part without a recorded hash is read as
+before and counted in `parts_unverified`. A hash recorded, changed or removed later
+discards the cache like a changed part, so a cached result never outlives the check
+it was made under.
+Bytes that change on disk without a change of size or modification time are not
+re-hashed: the cache reads each part once.
 """
 
 import json
@@ -46,6 +57,8 @@ from .tick_features import (
     counted_days,
     coverage_intervals,
     part_files,
+    part_matches,
+    recorded_part_hashes,
     run_day_ms,
 )
 
@@ -53,7 +66,9 @@ from .tick_features import (
 RERUN_SYMBOL_HOURS = 3000
 RERUN_DAYS = 20
 CACHE = "progress.json"
-CACHE_VERSION = 2
+# 3: `hashes` holds the recorded SHA-256 (or None) each cached part was read under.
+CACHE_VERSION = 3
+MISMATCH = "checksum_mismatch"
 MAX_PARTS = 50
 SECONDS = 5
 FAILURE_ATTEMPTS = 3  # consecutive calls failing with an OSError before a part counts unreadable
@@ -83,14 +98,17 @@ def _merge_runs(lo, hi, join_ms):
     return lo[start], np.maximum.reduceat(hi, start)
 
 
-def _summarize(path):
+def _summarize(path, expected=None):
     """One part's Binance trade runs per symbol and its coverage, read as `ticks status` reads it.
 
     Returns None when the part cannot be opened (skipped as a whole, as the command
-    skips it). A symbol whose arrays fail to read is left out of this part, and so is
+    skips it), and MISMATCH when its bytes differ from the recorded `expected`
+    (sha256, bytes). A symbol whose arrays fail to read is left out of this part, and so is
     coverage whose arrays fail to read, exactly as the command's per-read skips do.
     An OSError may be transient and is raised: the caller leaves the part unread.
     """
+    if expected is not None and not part_matches(path, expected):
+        return MISMATCH
     try:
         z = _open(path)
     except OSError:
@@ -140,7 +158,9 @@ def _summarize(path):
 
 
 def _empty_cache():
-    return dict(version=CACHE_VERSION, rules=_rules(), parts={}, failing={}, runs={}, coverage=[[], []])
+    return dict(
+        version=CACHE_VERSION, rules=_rules(), parts={}, hashes={}, failing={}, runs={}, coverage=[[], []]
+    )
 
 
 def _load_cache(directory):
@@ -170,9 +190,16 @@ def _identity(path):
     return [st.st_size, st.st_mtime_ns]
 
 
-def _add(cache, name, identity, summary):
-    if summary is None:
-        cache["parts"][name] = identity + ["unreadable"]
+def _recorded_sha(recorded, name):
+    """The recorded SHA-256 of a part, or None (unverified), as kept in the cache's `hashes`."""
+    expected = recorded.get(name)
+    return expected[0] if expected else None
+
+
+def _add(cache, name, identity, summary, sha):
+    cache["hashes"][name] = sha
+    if summary is None or summary == MISMATCH:
+        cache["parts"][name] = identity + ["unreadable" if summary is None else MISMATCH]
         return
     for symbol, (lo, hi) in summary["runs"].items():
         old_lo, old_hi = cache["runs"].get(symbol, ([], []))
@@ -224,10 +251,16 @@ def _day(index):
     return time.strftime("%Y-%m-%d", time.gmtime(index * DAY_MS / 1000))
 
 
-def _measure(directory, cache, listed, identities, max_parts, time_budget_s, clock, started):
+def _measure(directory, cache, listed, identities, recorded, max_parts, time_budget_s, clock, started):
     """Read up to the bounded number of new parts into `cache`, store it, and total it."""
-    # A part that changed or vanished cannot be taken out of the merged runs: start again.
-    if any(name not in identities or identities[name] != entry[:2] for name, entry in cache["parts"].items()):
+    # A part that changed, vanished or whose recorded hash changed (recorded, replaced or
+    # removed) cannot be taken out of the merged runs: start again.
+    if any(
+        name not in identities
+        or identities[name] != entry[:2]
+        or cache["hashes"].get(name) != _recorded_sha(recorded, name)
+        for name, entry in cache["parts"].items()
+    ):
         cache = _empty_cache()
     failing = {
         name: entry
@@ -242,7 +275,7 @@ def _measure(directory, cache, listed, identities, max_parts, time_budget_s, clo
         if read + transient >= max_parts or (time_budget_s is not None and clock() - started > time_budget_s):
             break
         try:
-            summary = _summarize(listed[name])
+            summary = _summarize(listed[name], recorded.get(name))
         except OSError:
             transient += 1
             dirty = True
@@ -255,7 +288,7 @@ def _measure(directory, cache, listed, identities, max_parts, time_budget_s, clo
         else:
             if failing.pop(name, None):
                 dirty = True
-        _add(cache, name, identities[name], summary)
+        _add(cache, name, identities[name], summary, _recorded_sha(recorded, name))
         read += 1
     result = totals(cache)
     if read or dirty:
@@ -273,6 +306,7 @@ def update(directory, *, max_parts=MAX_PARTS, time_budget_s=SECONDS, clock=time.
         return None
     started = clock()
     listed = {p.name: p for p in part_files(directory)}
+    recorded = recorded_part_hashes(directory)
     identities = {}
     for name, path in listed.items():
         try:
@@ -281,7 +315,9 @@ def update(directory, *, max_parts=MAX_PARTS, time_budget_s=SECONDS, clock=time.
             continue
 
     def measure(cache):
-        return _measure(directory, cache, listed, identities, max_parts, time_budget_s, clock, started)
+        return _measure(
+            directory, cache, listed, identities, recorded, max_parts, time_budget_s, clock, started
+        )
 
     try:
         cache, out, read, transient = measure(_load_cache(directory))
@@ -297,7 +333,10 @@ def update(directory, *, max_parts=MAX_PARTS, time_budget_s=SECONDS, clock=time.
         **out,
         parts=len(identities),
         parts_read=len(states),
-        unreadable_parts=states.count("unreadable"),
+        # A part failing its recorded hash is unreadable like one that fails to load.
+        unreadable_parts=states.count("unreadable") + states.count(MISMATCH),
+        parts_checksum_mismatch=states.count(MISMATCH),
+        parts_unverified=sum(cache["hashes"].get(name) is None for name in cache["parts"]),
         parts_coverage_malformed=states.count("coverage_malformed"),
         parts_pending=pending,
         parts_read_now=read,

@@ -108,6 +108,9 @@ class Settings(BaseSettings):
     # Short follow-up messages for a delivered setup: when price first trades in the entry
     # zone, and how it ended. Edits to the original card do not notify; these do.
     alert_followups: bool = True
+    # With follow-ups on: one message this many minutes before an entered setup's time exit,
+    # with the last observed price against the plan. 0 turns it off.
+    time_exit_warning_minutes: int = Field(15, ge=0, le=240)
     # One message a week to the monitoring channel: delivered alerts and how they ended.
     weekly_digest: bool = True
     weekly_digest_weekday_utc: int = Field(0, ge=0, le=6)  # 0 is Monday.

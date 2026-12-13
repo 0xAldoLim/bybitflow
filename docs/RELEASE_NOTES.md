@@ -1,5 +1,23 @@
 # Release notes
 
+## 2.15.0 — A reminder before the time exit; recorded files are checked before use
+
+- **TIME EXIT SOON.** A delivered setup that has reached its entry zone gets one follow-up
+  shortly before its holding deadline (`FLOW_TIME_EXIT_WARNING_MINUTES`, default 15, 0 turns
+  it off). It states the time exit and the last observed public price against the planned
+  entry in R and percent, gross and after the plan's assumed costs. It is sent only with
+  fresh monitored prices, only when the holding period after entry is at least twice the
+  window, at most once per setup and never after the setup's result message. The figures
+  are an estimate from public prices, not an account result.
+- **New recordings state a hash of the file the tick digest reads.** Each segment manifest
+  gains `parquet_sha256`. The tick digest uses a segment only when its bytes match; a
+  mismatch is skipped at once, counted and left as a hole. Segments recorded before this
+  release carry no such hash: they are digested as before and counted as unverified.
+- **Tick dataset parts are hashed when written and checked when read.** `ticks status` and
+  the progress measure skip and count any part whose bytes no longer match its recorded
+  hash. Parts written before this release are read as before and counted as unverified.
+- **Dashboard.** The Delivered alerts page has a table by outcome grade.
+
 ## 2.14.2 — The weekly digest reports results by outcome grade
 
 - **Delivered results by outcome grade.** The weekly digest adds a line for the last 30

@@ -34,12 +34,24 @@ is in place, so an interrupted run is either adopted or redone, never duplicated
 Segments pruned before they were digested are a gap: they are reported, never filled,
 and the gap record is kept in `state.json` so a later call cannot erase it. One run
 at a time holds an output directory through a lock file.
+
+Integrity. When a segment's manifest states `parquet_sha256`, the parquet is read
+once, hashed while it is read, and its rows are used only if the hash matches. A
+mismatch is unreadable at once (the bytes are wrong, nothing transient): no row of
+it enters a part, its interval stays a hole, and it is counted in
+`checksum_mismatch_total` as well as `unreadable_total`. Segments recorded before
+the key existed are digested as before and counted in `unverified_total`, never as
+verified. Each part's SHA-256 and size are written into the pending state before
+the part is moved into place, so a published part always has its hash recorded in
+`part_sha256`; a part without one (written before this record existed) is unverified.
 """
 
 import array
 import collections
+import hashlib
 import json
 import os
+import re
 import time
 import zlib
 
@@ -84,9 +96,17 @@ PERSISTENT_FIELDS = dict(
     failing_segment=None,
     failing_attempts=0,
     failing_error=None,
+    # Source check: segments whose parquet matched the manifest's `parquet_sha256`, did not
+    # match it (also counted unreadable) or were digested without one (recorded before the key).
+    verified_total=0,
+    checksum_mismatch_total=0,
+    last_checksum_mismatch=None,
+    last_checksum_mismatch_ms=None,
+    unverified_total=0,
 )
-# Carried between runs: the open coverage interval's end and the segment it last covered.
-CARRIED_FIELDS = dict(coverage_to_ms=None, coverage_segment=None)
+# Carried between runs: the open coverage interval's end and the segment it last covered,
+# and the SHA-256 and size of every part this directory published ({name: {sha256, bytes}}).
+CARRIED_FIELDS = dict(coverage_to_ms=None, coverage_segment=None, part_sha256=None)
 STATE_FIELDS = PERSISTENT_FIELDS | CARRIED_FIELDS
 COLUMNS = [
     "source",
@@ -106,8 +126,20 @@ BINANCE_LIQUIDATION = "native/binance/liquidation"
 BINANCE_OI = "raw/binance/rest/fapi/v1/openInterest"
 
 
+HASH_CHUNK = 1 << 20  # bytes read and hashed at a time
+HEX64 = re.compile(r"[0-9a-fA-F]{64}")  # a SHA-256 as hexdigest() writes it
+
+
 class OutputUnavailable(OSError):
     """The digest output directory cannot be created or written."""
+
+
+class SourceChecksumMismatch(ValueError):
+    """A segment's parquet bytes differ from the manifest's `parquet_sha256`."""
+
+
+# `_read` outcome of a segment whose parquet failed its manifest hash.
+MISMATCH = "checksum_mismatch"
 
 
 class Part:
@@ -325,14 +357,52 @@ def _unreadable(exc):
     return isinstance(exc, (pa.ArrowException, ValueError, TypeError, AttributeError, KeyError, IndexError))
 
 
-def _receipt_span(segments, name):
-    """The segment's recorded receipt interval from its manifest, or None when not stated."""
+def _manifest(segments, name):
+    """The segment's manifest, or None when it is missing or not a JSON object."""
     try:
         with open(os.path.join(segments, name + ".manifest.json")) as f:
             manifest = json.load(f)
     except (FileNotFoundError, ValueError):
         return None
-    if not isinstance(manifest, dict):
+    return manifest if isinstance(manifest, dict) else None
+
+
+def _expected_sha256(manifest):
+    """The manifest's `parquet_sha256` when usable (64 hex digits), else None: not checked."""
+    value = (manifest or {}).get("parquet_sha256")
+    if isinstance(value, str) and HEX64.fullmatch(value):
+        return value.lower()
+    return None
+
+
+def _verified_buffer(path, expected):
+    """The file's bytes, read once in bounded chunks and hashed as they are read.
+
+    Raises SourceChecksumMismatch when they differ from `expected`."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        size = os.fstat(f.fileno()).st_size
+        data = bytearray(size)
+        with memoryview(data) as view:
+            got = 0
+            while got < size:
+                n = f.readinto(view[got : got + HASH_CHUNK])
+                if not n:
+                    break
+                digest.update(view[got : got + n])
+                got += n
+        grew = f.read(1)
+    if got != size or grew:
+        # The file changed while it was read: not evidence of wrong bytes, so retried.
+        raise OSError("segment changed size while it was read: " + str(path))
+    if digest.hexdigest() != expected:
+        raise SourceChecksumMismatch(path)
+    return pa.py_buffer(data)
+
+
+def _receipt_span(manifest):
+    """The segment's recorded receipt interval from its manifest, or None when not stated."""
+    if manifest is None:
         return None
     lo, hi = manifest.get("min_receipt_ms"), manifest.get("max_receipt_ms")
     if type(lo) is not int or type(hi) is not int or lo > hi:
@@ -414,20 +484,44 @@ def _write_state(state_file, state):
         raise OutputUnavailable("tick digest state cannot be written") from exc
 
 
-def _publish(path, arrays):
-    # The temporary name does not match `part-*.npz`, so readers never load a partial part.
+def _file_sha256(path):
+    """SHA-256 and size of a file, read once in bounded chunks."""
+    digest, size = hashlib.sha256(), 0
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(HASH_CHUNK), b""):
+            digest.update(block)
+            size += len(block)
+    return dict(sha256=digest.hexdigest(), bytes=size)
+
+
+def _discard(tmp):
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+
+
+def _prepare(path, arrays):
+    """Write a part under its temporary name; return that name and the bytes' hash and size.
+
+    The temporary name does not match `part-*.npz`, so readers never load a partial part."""
     tmp = os.path.join(os.path.dirname(path), "." + os.path.basename(path) + ".tmp")
     try:
         with open(tmp, "wb") as f:
             np.savez_compressed(f, **arrays)
             f.flush()
             os.fsync(f.fileno())
+        return tmp, _file_sha256(tmp)
+    except OSError as exc:
+        _discard(tmp)
+        raise OutputUnavailable("tick digest part cannot be written") from exc
+
+
+def _publish(tmp, path):
+    try:
         os.replace(tmp, path)
     except OSError as exc:
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
+        _discard(tmp)
         raise OutputUnavailable("tick digest part cannot be written") from exc
 
 
@@ -438,7 +532,8 @@ def _recover(out, state_file, state):
         return state
     if os.path.isfile(os.path.join(out, pending["part"])):
         # The part was replaced into place whole, so it holds exactly these segments.
-        state = pending["state"]
+        # Defaults first: a pending state written by an earlier release lacks newer fields.
+        state = STATE_FIELDS | pending["state"]
     else:
         state = {k: v for k, v in state.items() if k != "pending"}
     _write_state(state_file, state)
@@ -505,16 +600,26 @@ def digest(
 
 
 def _read(part, segments, name, state, state_file, log):
-    """Add one segment whole, returning its receipt span (None: no coverage stated).
+    """Add one segment whole; return (outcome, receipt span or None when not stated).
 
-    Returns False when the segment is unreadable and skipped; no partial rows remain.
+    The outcome is "verified" or "unverified" (the manifest states no usable
+    `parquet_sha256`), False when the segment is unreadable and skipped, or MISMATCH
+    when its parquet failed the manifest hash; no partial rows remain after either.
     A failure that may be transient aborts the run without advancing `last`, unless the
     same segment has already failed on FAILURE_ATTEMPTS - 1 earlier runs.
     """
     mark = part.mark()
+    path = os.path.join(segments, name + ".parquet")
     try:
-        part.add(pq.read_table(os.path.join(segments, name + ".parquet"), columns=COLUMNS))
-        return _receipt_span(segments, name)
+        manifest = _manifest(segments, name)
+        expected = _expected_sha256(manifest)
+        source = path if expected is None else pa.BufferReader(_verified_buffer(path, expected))
+        part.add(pq.read_table(source, columns=COLUMNS))
+        return ("unverified" if expected is None else "verified"), _receipt_span(manifest)
+    except SourceChecksumMismatch:
+        part.rollback(mark)
+        log("skipped", name, "checksum mismatch")
+        return MISMATCH, None  # Wrong bytes are not transient: never retried.
     except MemoryError:
         part.rollback(mark)
         raise  # The process, not the segment: always retried.
@@ -530,7 +635,7 @@ def _read(part, segments, name, state, state_file, log):
                 raise
             log("giving up on", name, "after", attempts, "runs")
         log("skipped", name, type(exc).__name__)
-        return False
+        return False, None
 
 
 def _run(
@@ -559,23 +664,38 @@ def _run(
     log(len(names), "new segments")
     size = _directory_bytes(out)
     capped = max_bytes is not None and size >= max_bytes
-    summary = dict(locked=False, segments=0, unreadable=0, no_manifest=0, trades=0, parts=0)
+    summary = dict(
+        locked=False,
+        segments=0,
+        unreadable=0,
+        no_manifest=0,
+        trades=0,
+        parts=0,
+        verified=0,
+        checksum_mismatch=0,
+        unverified=0,
+    )
     gaps, gap_ms, previous, scanned = 0, 0, _stamp(started_after), 0
     done, out_of_time = 0, False
     # The open coverage interval, carried across parts and runs.
     cover_to, cover_segment = state["coverage_to_ms"], state["coverage_segment"]
     while done < len(todo) and not capped and not out_of_time:
         part, chunk, unreadable, intervals = Part(), [], [], []
+        mismatched, checked = [], collections.Counter()
         while done < len(todo) and len(chunk) < part_segments:
             n = todo[done]
             # The listed segment just before this one, digested or not.
             before = eligible[position[n] - 1] if position[n] else started_after
-            span = _read(part, segments, n, state, state_file, log)
+            outcome, span = _read(part, segments, n, state, state_file, log)
             done += 1
             chunk.append(n)
-            if span is False:
+            if outcome is False or outcome == MISMATCH:
                 unreadable.append(n)
-            elif span is not None:
+                if outcome == MISMATCH:
+                    mismatched.append(n)
+            else:
+                checked[outcome] += 1
+            if span is not None:
                 lo, hi = span
                 # Contiguous: the previous listed segment was covered, nothing unreadable or
                 # manifest-less in between, and its receipts reach this one's.
@@ -619,6 +739,16 @@ def _run(
                 last_unreadable=unreadable[-1],
                 last_unreadable_ms=_stamp(unreadable[-1]),
             )
+        if mismatched:
+            following.update(
+                checksum_mismatch_total=following["checksum_mismatch_total"] + len(mismatched),
+                last_checksum_mismatch=mismatched[-1],
+                last_checksum_mismatch_ms=_stamp(mismatched[-1]),
+            )
+        following.update(
+            verified_total=following["verified_total"] + checked["verified"],
+            unverified_total=following["unverified_total"] + checked["unverified"],
+        )
         # Jumps between consecutive listed segments this part passes over, manifest or not.
         while scanned < len(eligible) and eligible[scanned] <= chunk[-1]:
             stamp = _stamp(eligible[scanned])
@@ -635,7 +765,18 @@ def _run(
             previous = stamp if stamp is not None else previous
         path = os.path.join(out, name)
         _write_state(state_file, state | dict(pending=dict(part=name, state=following)))
-        _publish(path, arrays)
+        tmp, recorded = _prepare(path, arrays)
+        del arrays
+        # The part's hash is durable in the pending state before the part is moved into
+        # place, so a crash after the move is adopted with its hash and a crash before it
+        # discards both (the temporary file is removed by the next run).
+        following = following | dict(part_sha256=dict(state["part_sha256"] or {}) | {name: recorded})
+        try:
+            _write_state(state_file, state | dict(pending=dict(part=name, state=following)))
+        except BaseException:
+            _discard(tmp)
+            raise
+        _publish(tmp, path)
         state = following
         _write_state(state_file, state)
         _heartbeat(lock)
@@ -643,6 +784,9 @@ def _run(
         capped = max_bytes is not None and size >= max_bytes
         summary["segments"] += len(chunk)
         summary["unreadable"] += len(unreadable)
+        summary["checksum_mismatch"] += len(mismatched)
+        summary["verified"] += checked["verified"]
+        summary["unverified"] += checked["unverified"]
         summary["trades"] += trades
         summary["parts"] += 1
         log(name, len(chunk), "segments,", trades, "trades,", len(unreadable), "unreadable")

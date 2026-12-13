@@ -303,7 +303,21 @@ def create_app(settings=None):
             return dict(
                 targets=dict(symbol_hours=RERUN_SYMBOL_HOURS, days=RERUN_DAYS),
                 progress=progress if isinstance(progress, dict) else None,
-                digest=dict(state=digest.get("state"), at_ms=digest.get("at_ms"))
+                digest=dict(
+                    state=digest.get("state"),
+                    at_ms=digest.get("at_ms"),
+                    # Source check of recorded segments, when the stored run reported it.
+                    **{
+                        k: digest[k]
+                        for k in (
+                            "verified_total",
+                            "checksum_mismatch_total",
+                            "last_checksum_mismatch_ms",
+                            "unverified_total",
+                        )
+                        if k in digest
+                    },
+                )
                 if isinstance(digest, dict)
                 else None,
                 at_ms=now_ms(),

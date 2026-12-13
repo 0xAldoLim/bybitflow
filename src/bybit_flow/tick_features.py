@@ -22,7 +22,11 @@ with these keys:
 `load` reads one symbol from every `part-*.npz` file of a directory. The writer
 builds a part under a hidden `.part-*.tmp` name that the glob cannot match;
 `*.tmp.npz` files left by older writers are ignored too. A part that fails to
-open or read is skipped as a whole and counted in `parts_skipped`. Rows that
+open or read is skipped as a whole and counted in `parts_skipped`. The digest
+records each part's SHA-256 and size in its `state.json` (`part_sha256`); a part
+whose bytes differ is skipped the same way and also counted in
+`parts_checksum_mismatch`. A part with no recorded hash (written before the
+digest recorded them) is read as before and counted in `parts_unverified`. Rows that
 repeat across parts whose time ranges overlap are kept once (a row repeated
 inside one part is a genuine repeat and is kept). Arrays are sorted by event time.
 
@@ -189,7 +193,10 @@ Open interest (Binance)
                         run; NaN unless both values are fresh
 """
 
+import hashlib
 import json
+import os
+import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -197,6 +204,7 @@ from pathlib import Path
 import numpy as np
 
 VERSION = "tick_features/6"
+HEX64 = re.compile(r"[0-9a-fA-F]{64}")  # a SHA-256 as hexdigest() writes it
 MINUTE_MS = 60_000
 RUN_GAP_MS = 120_000
 BOOK_STALE_MS = 90_000
@@ -234,6 +242,77 @@ PART_NAME_LEAD_MS = 60_000
 def part_files(directory):
     """Finished part files. `*.tmp.npz` files are partial parts of older writers."""
     return sorted(p for p in Path(directory).glob("part-*.npz") if not p.name.endswith(".tmp.npz"))
+
+
+HASH_CHUNK = 1 << 20  # bytes read and hashed at a time
+
+
+class PartChecksumMismatch(ValueError):
+    """A part's bytes differ from the SHA-256 and size the digest recorded for it."""
+
+
+def _usable_hash(entry):
+    """A recorded {sha256, bytes} entry, or None when it is not usable (the part is then unverified)."""
+    if not isinstance(entry, dict):
+        return None
+    sha, size = entry.get("sha256"), entry.get("bytes")
+    if not isinstance(sha, str) or not HEX64.fullmatch(sha) or type(size) is not int or size < 0:
+        return None
+    return sha.lower(), size
+
+
+def recorded_part_hashes(directory):
+    """{part name: (sha256, bytes)} from the digest's `state.json`; empty when it has none or
+    cannot be read. A part without a usable entry is unverified, never corrupt."""
+    try:
+        with open(Path(directory) / "state.json") as f:
+            recorded = json.load(f).get("part_sha256")
+    except (OSError, ValueError, AttributeError):
+        return {}
+    if not isinstance(recorded, dict):
+        return {}
+    usable = {name: _usable_hash(entry) for name, entry in recorded.items()}
+    return {name: value for name, value in usable.items() if value is not None}
+
+
+def part_matches(path, expected):
+    """Whether the file's size and SHA-256 (read once in bounded chunks) equal `expected`.
+
+    An OSError is raised: it may be transient and says nothing about the bytes."""
+    sha, size = expected
+    if os.stat(path).st_size != size:
+        return False
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(HASH_CHUNK), b""):
+            digest.update(block)
+    return digest.hexdigest() == sha
+
+
+class PartVerifier:
+    """Checks each part against its recorded hash, once per part for one reading of a directory.
+
+    `check` returns True (verified) or False (no recorded hash: unverified) and raises
+    PartChecksumMismatch for a mismatch, so a caller that skips unreadable parts skips it too."""
+
+    def __init__(self, directory, recorded=None):
+        self.recorded = recorded_part_hashes(directory) if recorded is None else recorded
+        self.verdicts = {}
+        self.mismatched, self.unverified, self.verified = set(), set(), set()
+
+    def check(self, path):
+        name = Path(path).name
+        expected = self.recorded.get(name)
+        if expected is None:
+            self.unverified.add(name)
+            return False
+        if name not in self.verdicts:
+            self.verdicts[name] = part_matches(path, expected)
+        if not self.verdicts[name]:
+            self.mismatched.add(name)
+            raise PartChecksumMismatch(name)
+        self.verified.add(name)
+        return True
 
 
 def _coverage_select(keys):
@@ -306,14 +385,17 @@ def _covered_ms(lo, hi, a, b):
     return upto(np.asarray(b)) - upto(np.asarray(a))
 
 
-def _collect(directory, select):
+def _collect(directory, select, verifier=None):
     """Read the arrays `select(keys)` names from every part: {name: (prefix, fields)}.
 
     A part is read whole or not at all, so a part damaged mid-write is a skipped
-    part, never half of one."""
+    part, never half of one. A part failing its recorded hash is skipped the same way
+    (`verifier.mismatched` names it)."""
+    verifier = verifier or PartVerifier(directory)
     chunks, read, skipped = {}, 0, 0
     for path in part_files(directory):
         try:
+            verifier.check(path)
             with np.load(path) as z:
                 keys = set(z.files)
                 got = {
@@ -383,7 +465,9 @@ class TickData:
     oi: tuple = ()  # (t, contracts)
     liq_feed: dict = field(default_factory=dict)  # venue -> times of liquidation prints, any symbol
     parts_read: int = 0
-    parts_skipped: int = 0
+    parts_skipped: int = 0  # includes parts that failed their recorded hash
+    parts_checksum_mismatch: int = 0  # parts skipped because their bytes differ from the recorded hash
+    parts_unverified: int = 0  # parts without a recorded hash (written before it was recorded)
     symbol_found: bool = False  # any part holds any key of this symbol
     coverage: tuple = (np.empty(0, np.int64), np.empty(0, np.int64))  # coalesced (from, to) ms
     coverage_parts: int = 0  # parts whose coverage arrays were valid
@@ -432,15 +516,17 @@ def _marker_windows(z, keys, prefix, fallback):
     return None if (np.diff(lo) < 0).any() or (lo > hi).any() else (lo, hi)
 
 
-def _read_markers(directory, symbol):
+def _read_markers(directory, symbol, verifier=None):
     """Gap-marker and book-gap windows per venue for `symbol`, and the count of malformed groups.
 
     A malformed group fails closed: its part's whole span becomes one window for that venue."""
+    verifier = verifier or PartVerifier(directory)
     gaps = {v: [] for v in TRADE_VENUES}
     books = {v: [] for v in BOOK_VENUES}
     malformed = 0
     for path in part_files(directory):
         try:
+            verifier.check(path)
             with np.load(path) as z:
                 keys = set(z.files)
                 groups = [
@@ -509,13 +595,18 @@ def load(directory, symbol):
                 out[f"feed|{venue}|{rest[0]}"] = (f"lq|{venue}|{rest[0]}", ("t",))
         return out
 
-    chunks, read, skipped = _collect(directory, select)
+    verifier = PartVerifier(directory)
+    chunks, read, skipped = _collect(directory, select, verifier)
     data = TickData(symbol=symbol, parts_read=read, parts_skipped=skipped)
+    data.parts_checksum_mismatch = len(verifier.mismatched)
+    data.parts_unverified = len(verifier.unverified)
     cv = chunks.pop("cv", [])
     lo, hi, data.coverage_malformed = coverage_intervals(cv)
     data.coverage, data.coverage_parts = (lo, hi), len(cv) - data.coverage_malformed
     data.coverage_gap_ms = _gap_rules(chunks.pop("cv_gap", []))
-    data.gap_windows, data.book_gap_windows, data.gap_markers_malformed = _read_markers(directory, symbol)
+    data.gap_windows, data.book_gap_windows, data.gap_markers_malformed = _read_markers(
+        directory, symbol, verifier
+    )
     data.symbol_found = any(not name.startswith("feed|") for name in chunks)
     # Each name's per-part arrays are popped so they are freed once merged.
     for v in TRADE_VENUES:
@@ -857,6 +948,8 @@ def coverage(data, table):
         "last_minute_end": _iso(int(t_end[-1])) if rows else None,
         "parts_read": data.parts_read,
         "parts_skipped": data.parts_skipped,
+        "parts_checksum_mismatch": data.parts_checksum_mismatch,
+        "parts_unverified": data.parts_unverified,
         "share_liq_feed_binance": share(table["liq_feed_binance"]),
         "share_liq_feed_bybit": share(table["liq_feed_bybit"]),
         "share_book_fresh": share(np.isfinite(table["book_mid"])),
@@ -893,11 +986,13 @@ def write_features(directory, symbol, out):
     return meta
 
 
-def symbols(directory):
+def symbols(directory, verifier=None):
     """Symbols that appear in any finished part, and how many parts could not be listed."""
+    verifier = verifier or PartVerifier(directory)
     found, skipped = set(), 0
     for path in part_files(directory):
         try:
+            verifier.check(path)
             with np.load(path) as z:
                 keys = z.files
         except Exception:  # Counted like any unreadable part.
@@ -934,11 +1029,13 @@ def counted_days(day_ms):
     return sorted(day for day, ms in day_ms.items() if ms >= DAY_MIN_MS)
 
 
-def _marker_health(directory):
+def _marker_health(directory, verifier=None):
     """Gap-marker and book-gap groups across every symbol, and how many are malformed."""
+    verifier = verifier or PartVerifier(directory)
     groups = {"gap_marker_groups": 0, "book_gap_groups": 0, "gap_markers_malformed": 0}
     for path in part_files(directory):
         try:
+            verifier.check(path)
             with np.load(path) as z:
                 keys = set(z.files)
                 prefixes = {k.rsplit("|", 1)[0] for k in keys if k.startswith(("gp|", "bg|"))}
@@ -954,8 +1051,9 @@ def _marker_health(directory):
 
 def status(directory):
     """Per symbol: recorded span, continuous Binance coverage, runs, liquidation and frame counts."""
-    names, unreadable = symbols(directory)
-    chunks = _collect(directory, _coverage_select)[0]
+    verifier = PartVerifier(directory)  # Each part is hashed once for the whole report.
+    names, unreadable = symbols(directory, verifier)
+    chunks = _collect(directory, _coverage_select, verifier)[0]
     cv = chunks.get("cv", [])
     cv_from, cv_to, malformed = coverage_intervals(cv)
     gap_rules = _gap_rules(chunks.get("cv_gap", []))
@@ -964,11 +1062,13 @@ def status(directory):
         "directory": str(directory),
         "parts": len(part_files(directory)),
         "parts_skipped": unreadable,
+        "parts_checksum_mismatch": len(verifier.mismatched),
+        "parts_unverified": len(verifier.unverified),
         "coverage_parts": len(cv) - malformed,
         "coverage_malformed": malformed,
         "coverage_gap_ms": gap_rules,
         "coverage_since": _iso(since),
-        **_marker_health(directory),
+        **_marker_health(directory, verifier),
         "symbols": [],
     }
     day_ms = {}
@@ -980,7 +1080,7 @@ def status(directory):
             wanted.update({f"fr|{v}": (f"fr|{v}|{symbol}", ("t",)) for v in BOOK_VENUES})
             return wanted
 
-        chunks, read, skipped = _collect(directory, select)
+        chunks, read, skipped = _collect(directory, select, verifier)
         (t,) = _merge(chunks.get("tr", []), 1)
         row = {"symbol": symbol, "parts_read": read, "parts_skipped": skipped}
         if len(t):
@@ -1027,7 +1127,9 @@ def render_status(report):
     )
     since = report["coverage_since"] or "never (no part carries coverage)"
     lines = [
-        f"tick digest {report['directory']}: {report['parts']} parts, {report['parts_skipped']} unreadable",
+        f"tick digest {report['directory']}: {report['parts']} parts, {report['parts_skipped']} unreadable "
+        f"({report['parts_checksum_mismatch']} failed their recorded hash), "
+        f"{report['parts_unverified']} without a recorded hash (unverified)",
         f"recording coverage: {report['coverage_parts']} parts with intervals, "
         f"{report['coverage_malformed']} malformed (not trusted), known since {since}, "
         f"writer gap rule {', '.join(f'{g} ms' for g in report['coverage_gap_ms']) or 'not stated'}",

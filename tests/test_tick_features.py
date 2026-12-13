@@ -1297,3 +1297,62 @@ def test_cli_ticks_with_dir_does_not_read_settings(tmp_path, monkeypatch, capsys
         Settings()
     run_cli(monkeypatch, tmp_path, "ticks", "status", "--dir", str(d))
     assert "BTCUSDT" in capsys.readouterr().out
+
+
+# Integrity: parts are checked against the hash the digest recorded in its state.json.
+
+
+def digested_parts(tmp_path):
+    """Two parts through the real digest (hashes recorded), BTCUSDT trades every 5 s."""
+    segments, out = tmp_path / "segments", tmp_path / "ticks"
+    write_segments(segments, range(1, 44))
+    tick_digest.digest(segments, out, part_segments=20)
+    parts = tick_features.part_files(out)
+    assert [p.name for p in parts] == sorted(json.loads((out / "state.json").read_text())["part_sha256"])
+    return out, parts
+
+
+def tamper(path):
+    """Rewrite a part as a valid npz whose prices differ: it loads, but not as recorded."""
+    with np.load(path) as z:
+        arrays = {k: z[k] for k in z.files}
+    arrays["tr|binance|BTCUSDT|p"] = arrays["tr|binance|BTCUSDT|p"] * 2
+    np.savez_compressed(path, **arrays)
+
+
+def test_verified_parts_are_read_and_a_tampered_part_is_skipped_as_unreadable(tmp_path):
+    out, parts = digested_parts(tmp_path)
+    intact = load(out, "BTCUSDT")
+    assert (intact.parts_read, intact.parts_skipped) == (2, 0)
+    assert (intact.parts_checksum_mismatch, intact.parts_unverified) == (0, 0)
+    tamper(parts[1])
+    data = load(out, "BTCUSDT")
+    assert (data.parts_read, data.parts_skipped, data.parts_checksum_mismatch) == (1, 1, 1)
+    assert (data.trades["binance"][1] == 100.0).all()  # Nothing from the tampered part.
+    assert data.coverage[1].max() < intact.coverage[1].max()  # Its coverage is a hole too.
+    report = tick_features.status(out)
+    assert (report["parts_skipped"], report["parts_checksum_mismatch"], report["parts_unverified"]) == (
+        1,
+        1,
+        0,
+    )
+    assert "1 unreadable (1 failed their recorded hash), 0 without a recorded hash" in (
+        tick_features.render_status(report)
+    )
+
+
+def test_a_part_without_a_recorded_hash_is_read_and_counted_unverified(tmp_path):
+    out, parts = digested_parts(tmp_path)
+    state = json.loads((out / "state.json").read_text())
+    del state["part_sha256"][parts[0].name]  # As if written before the digest recorded hashes.
+    (out / "state.json").write_text(json.dumps(state))
+    data = load(out, "BTCUSDT")
+    assert (data.parts_read, data.parts_skipped) == (2, 0)
+    assert (data.parts_checksum_mismatch, data.parts_unverified) == (0, 1)
+    (out / "state.json").unlink()  # No record at all: every part unverified, none corrupt.
+    report = tick_features.status(out)
+    assert (report["parts_skipped"], report["parts_checksum_mismatch"], report["parts_unverified"]) == (
+        0,
+        0,
+        2,
+    )

@@ -155,6 +155,12 @@ price at the deadline and no TP1 touch; otherwise it says that is unknown. Any
 price result at the time exit is an estimate from public prices, not an account
 result.
 
+When an entered setup is inside the last `FLOW_TIME_EXIT_WARNING_MINUTES` (default 15) of
+its holding period, with neither the stop nor TP1 reached, a fresh monitored price and a
+holding period after entry of at least twice that window, one "TIME EXIT SOON" follow-up
+states the time exit and the last observed price against the planned entry as gross and
+estimated net R. It is not an account result.
+
 ## Historical v2 / v2.1 rubric
 
 Existing v2 `candidate-v20` plans use `bybitflow-v2-evidence-1`. The v2.1

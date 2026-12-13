@@ -26,6 +26,15 @@ def now_ms():
     return time.time_ns() // 1_000_000 + clock.offset_ms()
 
 
+def file_sha256(path, chunk=1 << 20):
+    """SHA-256 of a file, read once in bounded chunks."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(chunk), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def directory_bytes(root):
     if not root.exists():
         return 0
@@ -644,6 +653,7 @@ class Recorder:
         pq.write_table(pa.Table.from_pylist(observations, schema=SCHEMA), normalized, compression="zstd")
         self.parquet_write_ms = (time.monotonic() - started) * 1000
         digest = hashlib.sha256(raw.read_bytes()).hexdigest()
+        parquet_digest = file_sha256(normalized)
         manifest = dict(
             id=ident,
             source="mixed-public",
@@ -658,6 +668,9 @@ class Recorder:
             raw=str(raw),
             parquet=str(normalized),
             sha256=digest,
+            # The normalized file the tick digest reads; manifests written before this
+            # key existed lack it and their parquet is unverified.
+            parquet_sha256=parquet_digest,
             completeness="observed segment only; connection coverage tracked separately",
         )
         manifest["previous_segment"] = store.get("last_segment")

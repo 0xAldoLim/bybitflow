@@ -279,6 +279,19 @@ calendar days. That run is the verdict on the seven. A calendar day here is a UT
 day holding at least one symbol-hour of continuous recording, summed over symbols,
 so a few stray trades do not make a day count.
 
+The digest checks its inputs and its own output. The recorder writes the
+SHA-256 of each segment's parquet file into the segment manifest
+(`parquet_sha256`), and the digest uses a segment's rows only when the file it
+reads matches that hash. A segment that does not match is skipped at once,
+counted as unreadable and as a checksum mismatch, and its time stays a hole in
+the recorded coverage; nothing is filled in. Segments recorded before the hash
+was added are digested as before and counted as unverified, not as verified.
+The digest also records the SHA-256 and size of every part it writes, in its
+`state.json`, before the part appears. `bybit-flow ticks status` and the
+progress measure skip a part whose bytes no longer match, count it as
+unreadable with the mismatch named, and read parts written before the record
+existed as unverified.
+
 One measured limit of the recording itself: Bybit's tick stream follows a
 rotating set of symbols and the recorder sheds events under load, so Bybit
 trades have a hole of two to eleven minutes about once an hour. Binance's are

@@ -26,6 +26,31 @@ PASS_REQUESTS = contextvars.ContextVar("bybitflow_followup_pass", default=None)
 # Exception types already logged by the outcome grade check: one warning each per process.
 GRADE_ERRORS_LOGGED = set()
 log = logging.getLogger(__name__)
+# Delivered, entered setups inside their time-exit window (?1 current webhook id, ?2 now,
+# ?3 window ms). The state predicate matches the partial index signals_active_lifecycle,
+# so only active setups are visited. Setups that can never qualify (LEGACY or a missing
+# horizon, TP1 touched) are left out so they do not take a place in the limit.
+TIME_EXIT_WARNING_SQL = (
+    "SELECT s.payload FROM signals s WHERE s.state NOT IN ('INVALIDATED','EXPIRED','RESOLVED') "
+    "AND s.state='ALERTED' "
+    "AND json_extract(s.payload,'$.holding_deadline_ms')>?2 "
+    "AND json_extract(s.payload,'$.holding_deadline_ms')<=?2+?3 "
+    "AND json_extract(s.payload,'$.evidence.observed_entry_ms') IS NOT NULL "
+    "AND json_extract(s.payload,'$.evidence.tp1_touch_ms') IS NULL "
+    "AND coalesce(json_extract(s.payload,'$.horizon_profile'),'LEGACY')!='LEGACY' "
+    "AND EXISTS (SELECT 1 FROM outbox o WHERE o.signal_id=s.id AND o.status='sent' "
+    "AND o.message_id IS NOT NULL AND o.key LIKE '%:initial') "
+    "AND NOT EXISTS (SELECT 1 FROM outbox f WHERE f.signal_id=s.id AND (f.key LIKE '%:time-exit-soon' "
+    "OR f.key LIKE '%:result' OR f.key LIKE '%:price-result')) "
+    "AND coalesce("
+    "(SELECT json_extract(k.payload,'$.webhook_id') FROM kv k "
+    "WHERE k.key='discord_initial_delivery:research:'||s.id),"
+    "(SELECT json_extract(k.payload,'$.webhook_id') FROM kv k "
+    "WHERE k.key='discord_initial_delivery:validated:'||s.id),"
+    "(SELECT json_extract(k.payload,'$') FROM kv k WHERE k.key='discord_initial_webhook_id:'||s.id),"
+    "?1)=?1 "
+    "ORDER BY json_extract(s.payload,'$.holding_deadline_ms'),s.id LIMIT 20"
+)
 
 
 def worker_pass():
@@ -565,6 +590,59 @@ def entry_message(signal, dashboard_url):
     )
 
 
+def time_exit_warning_mark(signal, now, window_ms, stale_ms):
+    """The last observed price against the plan, when a time-exit reminder is due; else None.
+
+    Due only for an entered, actively and freshly monitored, non-LEGACY ALERTED setup with
+    neither the stop nor TP1 reached, inside the window before its holding deadline, whose
+    holding period after entry is at least twice the window. The price must be recent by
+    the expiry-mark staleness rule; missing or stale evidence gives None, never a price.
+    """
+    from .lifecycle import expiry_mark
+
+    s, e, c = signal, signal.evidence, signal.coverage
+    deadline, entered, monitored = s.holding_deadline_ms, e.get("observed_entry_ms"), c.get("last_monitor_ms")
+    if (
+        window_ms <= 0
+        or s.state != "ALERTED"
+        or s.horizon_profile == "LEGACY"
+        or deadline is None
+        or entered is None
+        or e.get("tp1_touch_ms") is not None
+        or not deadline - window_ms <= now < deadline
+        or deadline - entered < 2 * window_ms
+        or c.get("monitoring") != "active"
+        or c.get("monitor_status") != "MONITOR_READY"
+        or not isinstance(monitored, int)
+        or not 0 <= now - monitored <= stale_ms
+    ):
+        return None
+    return expiry_mark(
+        s,
+        e.get("latest_observed_price"),
+        c.get("monitor_cursor_event_ms"),
+        now,
+        stale_ms,
+        "LIVE_EXECUTED_TRADE",
+    )
+
+
+def time_exit_warning_message(signal, dashboard_url, mark):
+    s = signal
+    deadline = s.holding_deadline_ms // 1000
+    text = (
+        f"The plan's time exit is at <t:{deadline}:t> (<t:{deadline}:R>). Neither the stop nor TP1 has been "
+        f"reached so far.\nLast observed public price {mark['mark_price']:g} against the planned entry "
+        f"{s.entry:g}: {mark['gross_r']:+.2f}R ({mark['gross_pct']:+.2f}%) gross"
+    )
+    if mark.get("estimated_net_r") is not None:
+        text += f", estimated {mark['estimated_net_r']:+.2f}R ({mark['estimated_net_pct']:+.2f}%) after assumed costs."
+    else:
+        text += "; costs unavailable."
+    text += " An estimate from public prices, not an account result."
+    return followup(s, dashboard_url, "TIME EXIT SOON", text, [("Plan", plan_line(s))], 0xE6A23C)
+
+
 def result_message(signal, dashboard_url):
     """Every terminal ending without a clean target or stop price result."""
     s = signal
@@ -982,6 +1060,10 @@ class Notifier:
                     await self.send_entry_followups()
                 except Exception as exc:
                     record("followup_delivery_error", exc)
+                try:
+                    await self.send_time_exit_warnings()
+                except Exception as exc:
+                    record("followup_delivery_error", exc)
             finally:
                 end_worker_pass(token)
             await asyncio.sleep(5)
@@ -1234,6 +1316,58 @@ class Notifier:
         try:
             for (raw,) in rows:
                 await self.send_entry_reached(Signal.model_validate_json(raw))
+        finally:
+            end_worker_pass(token)
+
+    def time_exit_window_ms(self):
+        if not getattr(self.settings, "alert_followups", False):
+            return 0
+        return 60_000 * getattr(self.settings, "time_exit_warning_minutes", 0)
+
+    async def send_time_exit_warning(self, signal):
+        """Once per delivered setup: shortly before its time exit, where price stands."""
+        window = self.time_exit_window_ms()
+        if not window:
+            return "disabled"
+        if time_exit_warning_mark(signal, now_ms(), window, self.settings.trade_stale_ms) is None:
+            return "blocked:not-due"
+        kinds = {
+            key.rsplit(":", 1)[-1]
+            for (key,) in self.store.db.execute("SELECT key FROM outbox WHERE signal_id=?", (signal.id,))
+        }
+        if "time-exit-soon" in kinds:
+            return "already-attempted"
+        if kinds & {"result", "price-result"}:
+            return "blocked:result-already-sent"
+        channel, secret = self.followup_destination(signal.id)
+        if channel is None:
+            return secret
+        # Ordering: a pending entry message goes out first.
+        await self.send_entry_reached(signal)
+        # The entry message may have taken time; re-read the durable plan just before sending.
+        saved = self.store.db.execute("SELECT payload FROM signals WHERE id=?", (signal.id,)).fetchone()
+        current = signal.model_validate_json(saved[0]) if saved else None
+        mark = current and time_exit_warning_mark(current, now_ms(), window, self.settings.trade_stale_ms)
+        if not mark:
+            return "blocked:not-due"
+        payload = time_exit_warning_message(current, self.settings.dashboard_url, mark)
+        return await self.deliver(f"{channel}:{signal.id}:time-exit-soon", signal.id, payload, secret)
+
+    async def send_time_exit_warnings(self):
+        """Time-exit reminders for delivered setups inside their window. Bounded per pass."""
+        from .models import Signal
+
+        window = self.time_exit_window_ms()
+        secret = self.settings.research_webhook.get_secret_value()
+        path = urlparse(secret).path.split("/")
+        if not window or len(path) <= 3:
+            return  # Off, or no webhook configured: nothing could be sent.
+        # Only setups inside their window are read; one that is not costs nothing further.
+        rows = self.store.db.execute(TIME_EXIT_WARNING_SQL, (path[3], now_ms(), window)).fetchall()
+        token = worker_pass()
+        try:
+            for (raw,) in rows:
+                await self.send_time_exit_warning(Signal.model_validate_json(raw))
         finally:
             end_worker_pass(token)
 
