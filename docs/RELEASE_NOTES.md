@@ -1,5 +1,30 @@
 # Release notes
 
+## 2.11.0 — Discovery no longer holds the event loop; tick dataset progress on the dashboard
+
+- **The discovery pass stopped stalling the event loop.** On a quiet machine the stall
+  tracer showed the loop held for about 1.25 seconds per discovery pass. No single
+  query was slow (the slowest read was 20 ms): for every market and horizon the pass
+  re-read and re-parsed a 200 KB research value, rewrote it even when nothing had been
+  added, and did the same with the relative-volume history, all without yielding. Both
+  values are now kept in memory and written only when they change, and the pass yields
+  between horizons. Every stored value and every return value is identical to before,
+  which the tests check against the previous code over randomized call sequences.
+  These are research records; which setups are generated, scored and delivered is
+  unchanged.
+- **Tick dataset progress is visible.** The dashboard has a "Tick dataset" panel and
+  the weekly digest a line showing recorded symbol-hours against 3,000 and recorded
+  days against 20, the fixed point at which the tick rules are re-run once
+  (`docs/ACCEPTANCE.md`). The maintenance process measures it after each digest from a
+  small per-file cache, so the number equals `bybit-flow ticks status` without
+  re-reading the whole digest. A missing value shows as not measured, a partial or
+  failed measurement is labelled as such, and figures are rounded down. `/api/ticks`
+  serves the same value. It is a display only: nothing reads it for scoring, gating,
+  alerts or acceptance.
+- **A day has to hold data to count.** A calendar day in that re-run point is a UTC day
+  holding at least one symbol-hour of continuous recording, so a few stray trades do
+  not make a day count. This can only make the condition harder to meet.
+
 ## 2.10.0 — Recorded ticks are kept automatically; liquidation and order-book features
 
 Research inputs only. Nothing here is a score, a gate or an alert input.

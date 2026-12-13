@@ -195,6 +195,35 @@ function setupAssessment(s, research) {
     `<details><summary>Fixed exit research · no production authority</summary>${json(research || {state: "PENDING"})}</details>`);
 }
 
+const ago = (then, now) => {
+  if (!then || !now) return "time unknown";
+  const minutes = Math.max(0, Math.round((now - then) / 60000));
+  return minutes < 1 ? "just now" : minutes < 120 ? `${minutes} min ago` : minutes < 2880 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} days ago`;
+};
+function tickDataset(t) {
+  const caption = "Research recording · display only";
+  if (t.unavailable) return panel("Tick dataset", empty("Progress temporarily unavailable", t.unavailable), caption);
+  const p = t.progress || {}, d = t.digest || {};
+  const measured = (key) => p[key] != null && Number.isFinite(Number(p[key]));
+  const bar = (label, key, target, digits) => {
+    const known = measured(key);
+    // Rounded down for display, so a figure just short of its target never reads as reaching it.
+    const shown = known ? Math.floor(Math.round(Number(p[key]) * 10 ** digits * 1e6) / 1e6) / 10 ** digits : null;
+    const value = known ? `${number(shown, digits)} / ${number(target, 0)}` : "not measured yet";
+    const fill = known ? `<progress max="${escape(target)}" value="${escape(Math.min(Number(p[key]), target))}"></progress>` : `<i class="unmeasured" aria-hidden="true"></i>`;
+    return `<div class="tick-progress${known && Number(p[key]) >= target ? " met" : ""}"><div><span>${escape(label)}</span><b>${escape(value)}</b></div>${fill}</div>`;
+  };
+  const partial = p.state === "MEASURING" ? ` · ${number(p.parts_pending, 0)} parts still to read; figures so far` : "";
+  const failed = p.state === "ERROR" ? ` · last measurement failed (${escape(p.error_type)})${measured("symbol_hours") ? "; showing the previous figures" : ""}` : "";
+  const unreadable = Number(p.unreadable_parts) > 0 ? ` · ${number(p.unreadable_parts, 0)} unreadable ${Number(p.unreadable_parts) === 1 ? "part" : "parts"} not counted` : "";
+  const digest = d.state ? `Digest ${escape(d.state.replaceAll("_", " ").toLowerCase())} · last ran ${escape(ago(d.at_ms, t.at_ms))}` : "Digest not run yet";
+  return panel("Tick dataset",
+    bar("Symbol-hours of continuous recording", "symbol_hours", t.targets.symbol_hours, 1) +
+    bar("UTC days with at least one symbol-hour", "days", t.targets.days, 0) +
+    `<p class="muted">${digest}${measured("symbol_hours") ? ` · measured ${escape(ago(p.at_ms, t.at_ms))}` : ""}${partial}${unreadable}${failed}</p>` +
+    `<p class="muted">The tick rules are re-run once, unchanged, when both are met${p.rerun_point_reached ? ": the fixed re-run point is reached" : ""}.</p>`,
+    caption);
+}
 function storageOutlook(data) {
   const s = data.storage_outlook || {};
   const gb = (bytes) => bytes == null ? "Unknown" : `${number(bytes / 1e9, 2)} GB`;
@@ -330,8 +359,9 @@ async function render(background = false) {
     let body = "";
     if (page === "overview") {
       const d = data.decisions || { opportunities: [], active: [], blocked: [] };
-      let f;
+      let f, ticks;
       try { f = await api("forward"); } catch (e) { f = { unavailable: e.message }; }
+      try { ticks = await api("ticks"); } catch (e) { ticks = { unavailable: e.message }; }
       const critical = warnings.filter(w => w.severity === "error").length;
       const notice = `${critical} critical · ${warnings.length - critical} warnings`;
       body = panel("Operator priorities", `<p>${escape(notice)}</p><p>${warnings.length ? "Review the measured warnings above before relying on current alerts." : "No current operator warnings. UNKNOWN evidence remains unqualified."}</p>`) +
@@ -348,6 +378,7 @@ async function render(background = false) {
         (f.unavailable ? panel("Forward policy observations", empty("Report temporarily unavailable", f.unavailable)) : panel("Forward policy observations", `<p>${escape(f.label)}</p><p>${number(f.opportunities, 0)} prospective opportunities · ${escape(f.epoch ? utc(f.epoch.start_ms) : "Begins after this release is deployed")}</p>` +
           table(["Policy / provenance / source", "Complete / observed", "Mean / median net R", "MFE / MAE", "Evidence"], Object.entries(f.policies || {}).map(([key,v]) => [escape(key), `${v.accepted.complete_samples} / ${v.all_observed}`, `${number(v.accepted.mean_net_r)} / ${number(v.accepted.median_net_r)}`, `${number(v.accepted.mean_mfe)} / ${number(v.accepted.mean_mae)}`, escape(v.accepted.status)])) +
           `<details><summary>Score bands and cohorts</summary>${json({score_bands: f.score_bands, cohorts: f.cohorts, limitation: f.limitation})}</details>`, "Descriptive observations · no auto promotion")) +
+        tickDataset(ticks) +
         storageOutlook(data);
     } else if (page === "watchlist")
       body = panel(

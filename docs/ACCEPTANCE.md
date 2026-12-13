@@ -272,7 +272,9 @@ holds, and `analysis/insilico/tick_digest.py` still writes the same files to
 any directory by hand. The stopping rule is fixed here so
 the accumulating sample is not peeked at: `tick_rules.py` is re-run once,
 unchanged, when the digest holds at least 3,000 symbol-hours across at least 20
-calendar days. That run is the verdict on the seven.
+calendar days. That run is the verdict on the seven. A calendar day here is a UTC
+day holding at least one symbol-hour of continuous recording, summed over symbols,
+so a few stray trades do not make a day count.
 
 One measured limit of the recording itself: Bybit's tick stream follows a
 rotating set of symbols and the recorder sheds events under load, so Bybit

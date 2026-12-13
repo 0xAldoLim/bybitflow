@@ -234,6 +234,8 @@ def tick_digest_step(settings, store, *, at_ms=None):
             pass
         interval = getattr(settings, "tick_digest_minutes", 30) * 60_000
         if not previous.get("more") and 0 <= now - last_run < interval:
+            if (_stored(store, TICK_PROGRESS_KEY) or {}).get("state") == "MEASURING":
+                tick_progress_step(settings, store, at_ms=now)  # Parts left to read: continue.
             return None
         from .tick_digest import OutputUnavailable, digest
 
@@ -274,7 +276,48 @@ def tick_digest_step(settings, store, *, at_ms=None):
         store.put(TICK_DIGEST_KEY, status)
     except Exception:
         pass  # A busy database must not stop maintenance; the next due run reports again.
+    tick_progress_step(settings, store, at_ms=now)
     return status
+
+
+# Progress toward the tick rules' re-run point (`tick_progress`), read by the dashboard and digest.
+TICK_PROGRESS_KEY = "tick_dataset_progress"
+
+
+def _stored(store, key):
+    try:
+        return store.get(key)
+    except Exception:
+        return None
+
+
+def tick_progress_step(settings, store, *, at_ms=None):
+    """Store the digest's progress toward the tick rules' re-run point; display only, never raises.
+
+    A failure keeps the last measured numbers and records the error type (never its
+    text, which can hold paths) beside them.
+    """
+    now = now_ms() if at_ms is None else at_ms
+    try:
+        from . import tick_progress
+
+        result = tick_progress.update(
+            Path(settings.data_dir) / "ticks",
+            max_parts=tick_progress.MAX_PARTS,
+            time_budget_s=tick_progress.SECONDS,
+            at_ms=now,
+        )
+        if result is None:
+            return None  # No digest directory yet: nothing measured, nothing stored.
+    except Exception as exc:
+        result = (_stored(store, TICK_PROGRESS_KEY) or {}) | dict(
+            error_at_ms=now, state="ERROR", error_type=type(exc).__name__
+        )
+    try:
+        store.put(TICK_PROGRESS_KEY, result)
+    except Exception:
+        pass  # A busy database must not stop maintenance; the next run measures again.
+    return result
 
 
 def main():

@@ -1,5 +1,6 @@
 """Prospective execution and comparable-session observations; no new trading gate."""
 
+import json
 from copy import deepcopy
 from statistics import mean, median
 
@@ -107,9 +108,54 @@ def execution_change(signal, quality):
     )
 
 
-def remember_volume(store, source, symbol, interval, bars, asof):
+VOLUME_INDEX = "relative-volume-v212-index"
+_CACHE_STORE = ("store",)
+
+
+def volume_cache(runtime):
+    """The scanner's in-memory copy of the comparable-session volume keys.
+
+    Every scanner writer of these keys passes this one dict, so it always holds what the
+    store holds; ``remember_volume`` writes through it at once.
+    """
+    held = getattr(runtime, "_volume_research_cache", None)
+    if not isinstance(held, dict):
+        held = runtime._volume_research_cache = {}
+    return held
+
+
+def remember_volume(store, source, symbol, interval, bars, asof, cache=None):
+    """Keep up to 21 completed bars per UTC time bucket over 30 days for one market.
+
+    ``cache`` (optional) holds the stored lists and the index as last written or read, so a
+    repeated call neither reads nor parses them again. Writes are never deferred: the store
+    always holds the current value for readers such as ``relative_volume``. Any failure
+    clears the cache and the next call reads the store again. The cache assumes the scanner is
+    the only process writing these keys: running `scan-once` against a live data directory at
+    the same time would let the two overwrite each other's rows.
+    """
+    if cache is None:
+        return _remember_volume(store, source, symbol, interval, bars, asof, None)
+    if cache.get(_CACHE_STORE) is not store:
+        cache.clear()
+        cache[_CACHE_STORE] = store
+    try:
+        return _remember_volume(store, source, symbol, interval, bars, asof, cache)
+    except BaseException:
+        cache.clear()
+        raise
+
+
+def _remember_volume(store, source, symbol, interval, bars, asof, cache):
+    def stored(name):
+        if cache is None:
+            return store.get(name, [])
+        if name not in cache:
+            cache[name] = store.get(name, [])
+        return cache[name]
+
     key = f"relative-volume-v212:{source}:{symbol}:{interval}"
-    previous = store.get(key, [])
+    previous = stored(key)
     rows = {r["start"]: r for r in previous if asof - 30 * DAY <= r["start"] and r["end"] <= asof}
     for b in bars:
         if (
@@ -118,8 +164,11 @@ def remember_volume(store, source, symbol, interval, bars, asof):
             and b.start >= asof - 30 * DAY
             and number(b.volume)
             and b.volume >= 0
+            and b.start not in rows
         ):
-            rows.setdefault(b.start, dict(start=b.start, end=b.end, volume=b.volume))
+            row = dict(start=b.start, end=b.end, volume=b.volume)
+            # The cached copy must equal what the store returns after a JSON round trip.
+            rows[b.start] = row if cache is None else json.loads(json.dumps(row))
     buckets = {}
     for r in sorted(rows.values(), key=lambda r: r["start"]):
         bucket = 0 if interval >= DAY else r["start"] % DAY
@@ -128,13 +177,22 @@ def remember_volume(store, source, symbol, interval, bars, asof):
     retained = sorted([r for group in buckets.values() for r in group], key=lambda r: r["start"])
     if retained != previous:
         store.put(key, retained)
-    index = store.get("relative-volume-v212-index", [])
+        if cache is not None:
+            cache[key] = retained
+    index = stored(VOLUME_INDEX)
     if key not in index:
-        index.append(key)
+        index = index + [key]
         for old in index[:-128]:
             with store.db:
                 store.db.execute("DELETE FROM kv WHERE key=?", (old,))
-        store.put("relative-volume-v212-index", index[-128:])
+            if cache is not None:
+                cache.pop(old, None)
+        store.put(VOLUME_INDEX, index[-128:])
+        if cache is not None:
+            cache[VOLUME_INDEX] = index[-128:]
+    if cache is not None:
+        # Callers get their own rows; the cached rows stay exactly as stored.
+        return [dict(r) for r in retained]
     return retained
 
 

@@ -292,6 +292,25 @@ def create_app(settings=None):
         )
         return result | dict(days=days)
 
+    @app.get("/api/ticks")
+    async def tick_dataset():
+        """Stored progress toward the tick rules' re-run point; display only. None: not measured yet."""
+        from .capacity import TICK_DIGEST_KEY, TICK_PROGRESS_KEY
+        from .tick_progress import RERUN_DAYS, RERUN_SYMBOL_HOURS
+
+        def read(reader):
+            digest, progress = reader.get(TICK_DIGEST_KEY), reader.get(TICK_PROGRESS_KEY)
+            return dict(
+                targets=dict(symbol_hours=RERUN_SYMBOL_HOURS, days=RERUN_DAYS),
+                progress=progress if isinstance(progress, dict) else None,
+                digest=dict(state=digest.get("state"), at_ms=digest.get("at_ms"))
+                if isinstance(digest, dict)
+                else None,
+                at_ms=now_ms(),
+            )
+
+        return await asyncio.to_thread(read_report, settings.data_dir, read)
+
     @app.get("/api/operations")
     async def operations_report():
         from .operational import samples, storage_outlook

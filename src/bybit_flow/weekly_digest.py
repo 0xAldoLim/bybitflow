@@ -7,8 +7,12 @@ accepted, as recorded in the shipped acceptance report.
 """
 
 import asyncio
+import json
+import math
+import sqlite3
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 
 from .health_alert import note_failure, note_success
 from .storage import now_ms
@@ -38,7 +42,63 @@ def summary(root, now):
     """Built in a worker thread from a private read-only connection."""
     from .scorecard import read_only
 
-    return dict(at_ms=now, windows={days: read_only(root, now - days * DAY) for days in WINDOWS})
+    return dict(
+        at_ms=now,
+        windows={days: read_only(root, now - days * DAY) for days in WINDOWS},
+        ticks=tick_progress(root),
+    )
+
+
+def tick_progress(root):
+    """The maintenance process's stored tick dataset progress, or None; never raises."""
+    from .capacity import TICK_PROGRESS_KEY
+
+    try:
+        db = sqlite3.connect((Path(root) / "research.sqlite").resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            row = db.execute("SELECT payload FROM kv WHERE key=?", (TICK_PROGRESS_KEY,)).fetchone()
+        finally:
+            db.close()
+        return json.loads(row[0]) if row else None
+    except Exception:
+        return None
+
+
+def tick_line(progress):
+    """One line toward the tick rules' fixed re-run point; None when nothing has been measured."""
+    from .tick_progress import RERUN_DAYS, RERUN_SYMBOL_HOURS
+
+    if not isinstance(progress, dict):
+        return None
+    hours, days, state = progress.get("symbol_hours"), progress.get("days"), progress.get("state")
+    number = (int, float)
+    if not isinstance(hours, number) or isinstance(hours, bool) or not math.isfinite(hours) or hours < 0:
+        return None
+    if not isinstance(days, int) or isinstance(days, bool) or days < 0:
+        return None
+    if state == "MEASURED":
+        note = ""
+    elif state == "MEASURING":
+        pending = progress.get("parts_pending")
+        if not isinstance(pending, int) or isinstance(pending, bool) or pending < 1:
+            return None
+        note = f" (so far; {pending} {'part' if pending == 1 else 'parts'} still to read)"
+    elif state == "ERROR":
+        measured = progress.get("at_ms")
+        if not isinstance(measured, int) or isinstance(measured, bool) or measured <= 0:
+            return None
+        note = f" (measurement failed; figures from {utc(measured):%Y-%m-%d} UTC)"
+    else:
+        return None
+    return (
+        f"Tick dataset: {floor_tenth(hours):,.1f} of {RERUN_SYMBOL_HOURS:,} symbol-hours, "
+        f"{days} of {RERUN_DAYS} UTC days{note} (the tick rules' fixed re-run point)."
+    )
+
+
+def floor_tenth(value):
+    """Rounded down to 0.1, so a figure just short of a target never displays as reaching it."""
+    return math.floor(round(value * 10, 6)) / 10
 
 
 def r(value):
@@ -95,6 +155,9 @@ def embed(report):
     for days in WINDOWS:
         lines += window_lines(days, report["windows"][days]) + [""]
     lines.append(acceptance_line(report["windows"][WINDOWS[-1]]["acceptance"]))
+    ticks = tick_line(report.get("ticks"))
+    if ticks:
+        lines += ["", ticks]
     return dict(
         allowed_mentions=dict(parse=[]),
         embeds=[

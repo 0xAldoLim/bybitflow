@@ -912,6 +912,28 @@ def symbols(directory):
     return sorted(found), skipped
 
 
+DAY_MS = 86_400_000
+# A UTC day counts toward the tick rules' re-run point (docs/ACCEPTANCE.md) only when the
+# continuous run time inside it, summed over symbols, is at least one symbol-hour.
+DAY_MIN_MS = 3_600_000
+
+
+def run_day_ms(first, last, into=None):
+    """Add the milliseconds of each UTC day that the runs [first, last] cover to `into` {day: ms}."""
+    into = {} if into is None else into
+    for a, b in zip(np.asarray(first, dtype=np.int64).tolist(), np.asarray(last, dtype=np.int64).tolist()):
+        day = a // DAY_MS
+        while day * DAY_MS < b:
+            into[day] = into.get(day, 0) + min(b, (day + 1) * DAY_MS) - max(a, day * DAY_MS)
+            day += 1
+    return into
+
+
+def counted_days(day_ms):
+    """UTC day numbers holding at least DAY_MIN_MS of continuous run time over all symbols."""
+    return sorted(day for day, ms in day_ms.items() if ms >= DAY_MIN_MS)
+
+
 def _marker_health(directory):
     """Gap-marker and book-gap groups across every symbol, and how many are malformed."""
     groups = {"gap_marker_groups": 0, "book_gap_groups": 0, "gap_markers_malformed": 0}
@@ -949,6 +971,7 @@ def status(directory):
         **_marker_health(directory),
         "symbols": [],
     }
+    day_ms = {}
     for symbol in names:
 
         def select(keys, symbol=symbol):
@@ -963,6 +986,7 @@ def status(directory):
         if len(t):
             cuts = np.flatnonzero(np.diff(t) > RUN_GAP_MS) + 1
             first, last = t[np.r_[0, cuts]], t[np.r_[cuts, len(t)] - 1]
+            run_day_ms(first, last, day_ms)
             row.update(
                 first=_iso(int(t[0])),
                 last=_iso(int(t[-1])),
@@ -992,6 +1016,7 @@ def status(directory):
         for v in BOOK_VENUES:
             row[f"frames_{v}"] = int(len(_merge(chunks.get(f"fr|{v}", []), 1)[0]))
         out["symbols"].append(row)
+    out["days"] = len(counted_days(day_ms))  # UTC days with at least DAY_MIN_MS over all symbols
     return out
 
 
@@ -1026,5 +1051,11 @@ def render_status(report):
     }
     lines.append(
         f"{'total':<52}{totals['continuous_hours']:>8.2f}{totals['known_hours']:>9.2f}{totals['unknown_hours']:>11.2f}"
+    )
+    from .tick_progress import RERUN_DAYS, RERUN_SYMBOL_HOURS
+
+    lines.append(
+        f"tick rules re-run point (docs/ACCEPTANCE.md): {totals['continuous_hours']:.2f} of "
+        f"{RERUN_SYMBOL_HOURS:,} symbol-hours, {report['days']} of {RERUN_DAYS} UTC days"
     )
     return "\n".join(lines)

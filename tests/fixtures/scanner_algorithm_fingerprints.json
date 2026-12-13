@@ -6,11 +6,11 @@
   "scanner_confirmation.evaluate": "65e62d1bebb4e7b8cbb1b147328d2a58f942e19bb37f4911b94283a43650aa70",
   "scanner_confirmation.evaluation_loop": "2e5ee27562f3f9b321f380c473f3042dec0e4d02b90d6fc5e7fce77cc98867cc",
   "scanner_discovery.generation_profile": "2ac6e8d4e8f2cdd84c8696ba73b952d5897023a2619c807bedec965620bf8fe3",
-  "scanner_discovery.observe_generation": "96c35b27d01364f4743fd84f9f21e7d889de91b03688778da06de48706c953fc",
+  "scanner_discovery.observe_generation": "04581dbbf2465228ba930cec900ca23d39ec656c6c8803d6942f322e97c32c13",
   "scanner_discovery.observe_duplicate": "6aa79fc0ab5d13a976942a1bf1cb3724cba1bbb9ad7cb36d0a25a5670a7aaea2",
   "scanner_discovery.save_candidates": "cd5cce1dab3626ca699dbf18f7ec47f093bae0b672ea686c6003e96c181f43a6",
-  "scanner_discovery.discover_horizons": "8d9e53b61c50ec8a1404a2fbc010d820762d176ae1036289549cef44a133b7cb",
-  "scanner_discovery.remember_structures": "6ca230c4c791ac860917bae817d81f9bb4a7e36a77458d7bca5d3c9372eccbf9",
+  "scanner_discovery.discover_horizons": "bab6b93bc274aa64505be2965d031993cb47735db9557b05e7070d2b152028c3",
+  "scanner_discovery.remember_structures": "1c45b3027332249f6d47c5339245133a5ca958932b23a79df266a6b3d8d9c2d5",
   "scanner_discovery.record_membership": "6438a7e3fbfe3e8396d4c1ea511b7f9c21f1d6aa914140853092b8324d287ee7",
   "scanner_discovery.depth_context": "be05b3272438dfd30f35365e9d301025dc98d9a316d6d41ba77c2a07567665e4",
   "scanner_discovery.scan_once": "0c65e8947098a493d9a5f54eb0697ba9cbd135d1d35e5845b2ddff74b45fc0d9",
@@ -29,6 +29,6 @@
   "scanner_market_data.source_watchdog": "bf4d3629b7f84ad65ae130c5659b29d59d18fc25124b1f912647dc3083dcb50d",
   "scanner_market_data.clock_loop": "9d3879a68ce95cdc86b2722d85f86089e9f639c781d9c88e018413a14996f7a7",
   "scanner_research.profile_loop": "e6805dbf26f34f70e3ccdecd375eab5b4e0c7f9bab8167f82578ab1a33a23427",
-  "scanner_research.volume_research": "c5a04512dea343808e92593744d874721ee6c45b90ba995484ca99cd25410c2c",
+  "scanner_research.volume_research": "d38510b7a7ec03a57f0cf1ec4ee57859be6301b051507f4d9d97fd1b378960c8",
   "scanner_research.v8_loop": "ed187d0c46c7eb7a3066aa69e03bd67ea030c85db6ee7c929c08e62611764a6b"
 }

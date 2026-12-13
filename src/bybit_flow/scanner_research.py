@@ -182,10 +182,11 @@ class ResearchScheduler:
 
     async def volume_research(self, instrument, timeframe, bars, asof):
         runtime = self.runtime
-        from .research_v212 import DAY, remember_volume
+        from .research_v212 import DAY, remember_volume, volume_cache
 
         interval = DURATIONS[timeframe]
-        remember_volume(runtime.store, instrument.exchange, instrument.symbol, interval, bars, asof)
+        cache = volume_cache(runtime)
+        remember_volume(runtime.store, instrument.exchange, instrument.symbol, interval, bars, asof, cache)
         attempts = getattr(runtime, "volume_research_attempts", {})
         key = (instrument.exchange, instrument.symbol, timeframe)
         if asof - attempts.get(key, 0) < 6 * 3_600_000:
@@ -204,7 +205,9 @@ class ResearchScheduler:
                     runtime.api.candles(instrument.symbol, timeframe, asof, limit=limit)
                 )
                 validate_bars(history, asof)
-            remember_volume(runtime.store, instrument.exchange, instrument.symbol, interval, history, asof)
+            remember_volume(
+                runtime.store, instrument.exchange, instrument.symbol, interval, history, asof, cache
+            )
         except Exception as exc:
             from .diagnostics import record_failure
 

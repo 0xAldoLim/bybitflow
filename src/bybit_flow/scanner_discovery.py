@@ -149,7 +149,7 @@ class MarketDiscoveryCoordinator:
 
     def observe_generation(self, signal, instrument, bars, now, initial_book=None):
         runtime = self.runtime
-        from .research_v212 import capture_initial, relative_volume, remember_volume
+        from .research_v212 import capture_initial, relative_volume, remember_volume, volume_cache
 
         checked = now_ms()
         book = initial_book or runtime.streams.books.get(instrument.symbol)
@@ -162,7 +162,13 @@ class MarketDiscoveryCoordinator:
         capture_initial(signal, book, runtime.settings, checked, instrument, derivatives.get("funding_rate"))
         if bars:
             remember_volume(
-                runtime.store, instrument.exchange, instrument.symbol, bars[-1].interval, bars, now
+                runtime.store,
+                instrument.exchange,
+                instrument.symbol,
+                bars[-1].interval,
+                bars,
+                now,
+                volume_cache(runtime),
             )
             signal.evidence["relative_volume_research"] = relative_volume(
                 runtime.store, instrument.exchange, instrument.symbol, bars[-1], now
@@ -273,6 +279,10 @@ class MarketDiscoveryCoordinator:
             if name == "CORE_INTRADAY":
                 continue
             profile = PROFILES[name]
+            # Cached candles return without suspending, so without this a market's horizons
+            # run back to back on the event loop. Other tasks could already run here on a
+            # candle cache miss.
+            await asyncio.sleep(0)
             bars = [
                 await runtime.cached_candles(instrument.symbol, tf, now, 120)
                 for tf in (profile.context, profile.setup, profile.execution)
@@ -343,8 +353,28 @@ class MarketDiscoveryCoordinator:
 
     def remember_structures(self, instrument, horizon, observations, now):
         runtime = self.runtime
-        """Compact bounded event observations, including pending states; no new feed."""
-        rows = runtime.store.get("structural-observations-v211", [])
+        """Compact bounded event observations, including pending states; no new feed.
+
+        The stored list is read once and kept on the runtime as it was stored (after a JSON
+        round trip), so a pass over many markets does not re-read and re-parse it for every
+        market and horizon. The store is written whenever the stored value would change, at
+        once, so readers of the key see current data. A failed call drops the in-memory copy
+        and the next call reads the store again. This assumes the scanner is the only process
+        writing the key: running `scan-once` against a live data directory at the same time
+        would let the two overwrite each other's rows.
+        """
+        if not observations:
+            return
+        memory = getattr(runtime, "_structure_memory", None)
+        runtime._structure_memory = None
+        if not isinstance(memory, dict) or memory.get("store") is not runtime.store:
+            memory = dict(
+                store=runtime.store,
+                rows=runtime.store.get("structural-observations-v211", []),
+                stored=False,
+            )
+        rows = memory["rows"]
+        known = len(rows)
         keys = (
             "structure_event_id",
             "event_start_ms",
@@ -398,8 +428,11 @@ class MarketDiscoveryCoordinator:
             )
             if previous is None or any(previous.get(k) != value.get(k) for k in keys):
                 rows.append(value)
-        if observations:
+        if not memory["stored"] or len(rows) != known:
             runtime.store.put("structural-observations-v211", rows[-400:])
+            rows = (rows[:known] + json.loads(json.dumps(rows[known:])))[-400:]
+        memory.update(rows=rows, stored=True)
+        runtime._structure_memory = memory
 
     def record_membership(self, evaluated_ms, symbol, eligible, payload):
         runtime = self.runtime
