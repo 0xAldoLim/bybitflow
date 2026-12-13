@@ -266,7 +266,7 @@ async def test_expired_after_entry_sends_entry_then_estimated_result_once(signal
     assert discord.calls == ["POST", "PATCH", "POST", "POST"]
     assert discord.titles()[1:] == [
         "ENTRY ZONE REACHED · TESTUSDT LONG",
-        "RESULT · TRACKING ENDED · TESTUSDT LONG",
+        "RESULT · TIME EXIT · TESTUSDT LONG",
     ]
     result = card_text(discord.posts[2])
     # (104 - 100 - 0.5) / 5 = +0.70R; 3.5 / 100 = +3.50%.

@@ -112,8 +112,9 @@ function signalTable(rows) {
   const stateLabel = (s) => {
     if (s.state === "EXPIRED" && s.coverage?.tracking_end) {
       const net = s.evidence?.expiry_mark?.estimated_net_r;
-      return net == null ? "TRACKING ENDED · RESULT UNKNOWN" :
-        `TRACKING ENDED · EST. ${net > 0 ? "PROFIT" : net < 0 ? "LOSS" : "FLAT"} ${net >= 0 ? "+" : ""}${number(net, 3)}R`;
+      const ended = s.evidence?.observed_entry_ms != null ? "TIME EXIT" : "TRACKING ENDED";
+      return net == null ? `${ended} · RESULT UNKNOWN` :
+        `${ended} · EST. ${net > 0 ? "PROFIT" : net < 0 ? "LOSS" : "FLAT"} ${net >= 0 ? "+" : ""}${number(net, 3)}R`;
     }
     if (priceResult(s)) return priceResult(s);
     return s.state === "ALERTED" && s.coverage?.monitoring === "paused" ? "MONITORING PAUSED" : s.state;
@@ -657,7 +658,7 @@ async function render(background = false) {
         panel("Cumulative volume delta", lineChart(f.cvd_path || []), "Base units · execution window") +
         `</div>` +
         (s.state === "EXPIRED" && s.coverage?.tracking_end ? panel(
-          "At tracking end",
+          s.evidence?.observed_entry_ms != null ? "At time exit" : "At tracking end",
           (expiryMark
             ? `<p>Planned entry ${number(s.entry, 8)} → observed ${number(expiryMark.mark_price, 8)} · ${expiryMark.estimated_net_r == null ? `directional move ${number(expiryMark.gross_pct)}%; costs unavailable` : `estimated ${expiryMark.estimated_net_r > 0 ? "profit" : expiryMark.estimated_net_r < 0 ? "loss" : "flat"} ${number(expiryMark.estimated_net_r, 3)}R (${number(expiryMark.estimated_net_pct, 2)}%) after assumed costs`}</p><p class="muted">${escape(expiryMark.method)} · No account exit or fill verified.</p>`
             : `<p>No reliable price near the deadline or observed entry-zone touch; profit or loss is unknown.</p>`)

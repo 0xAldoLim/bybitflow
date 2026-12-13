@@ -68,6 +68,37 @@ def risk_lines(signal, risk_usd=0):
     return lines
 
 
+def window_label(minutes):
+    """'4-hour' or '90-minute' for a holding window given in minutes."""
+    whole = round(minutes)
+    if whole >= 60:
+        hours = whole / 60
+        return f"{hours:g}-hour" if hours == int(hours) else f"{hours:.1f}-hour"
+    return f"{whole}-minute"
+
+
+def reach_line(signal):
+    """How often a move of TP1's size happened, from the stored reachability evidence.
+
+    Plain words, or None when the evidence does not support a band. Not a win rate.
+    """
+    from .target_reachability import reach_band
+
+    band = reach_band(signal.evidence.get("target_reachability"))
+    if band is None:
+        return None
+    share = (
+        "at least half of" if band["low"] >= 0.5 else f"{100 * band['low']:.0f}-{100 * band['high']:.0f}% of"
+    )
+    samples = f" {band['samples']:,}" if number(band["samples"]) else ""
+    minutes = band["horizon_minutes"]
+    window = f" {window_label(minutes)}" if number(minutes) and minutes > 0 else ""
+    return (
+        f"A move of TP1's distance from the scored price was covered in {share}{samples} comparable{window} windows "
+        "(how far price moved, not a win rate)"
+    )
+
+
 def embed(signal, dashboard_url, risk_usd=0):
     s, e = signal, signal.evidence
     v = e.get("v22") or {}
@@ -104,6 +135,9 @@ def embed(signal, dashboard_url, risk_usd=0):
     target_text = f"{s.tp1:g}"
     if structural != s.tp1:
         target_text += f"\nStructural objective {structural:g}"
+    reach_text = reach_line(s)
+    if reach_text:
+        target_text += "\n" + reach_text
     field("Target", target_text, True)
     field(
         "Trade plan",
@@ -111,7 +145,7 @@ def embed(signal, dashboard_url, risk_usd=0):
         f"stop/noise {numeric(stop.get('stop_noise_ratio'), suffix='×')} · "
         f"target/setup ATR {numeric(reach.get('target_setup_atr'), suffix='×')}\n"
         f"Entry until <t:{min(s.expires_ms, s.trigger_expires_ms or s.expires_ms) // 1000}:t> · "
-        f"tracking until <t:{(s.holding_deadline_ms or s.expires_ms) // 1000}:f>"
+        f"time exit <t:{(s.holding_deadline_ms or s.expires_ms) // 1000}:f> if neither stop nor TP1 is reached"
         + "".join("\n" + line for line in risk_lines(s, risk_usd)),
     )
     evidence = v.get("evidence", {}).get("components", {})

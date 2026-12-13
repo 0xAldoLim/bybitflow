@@ -1,5 +1,40 @@
 # Release notes
 
+## 2.13.0 — Nearest reachable target, a stated reach band and a time exit
+
+- **The execution target is the nearest one in its reach class.** Target selection
+  (`execution-target-v2`) keeps the same viable candidates and the same minimum net RR,
+  ordering and q90 limit. Among them it takes the best measured reach class (REACHABLE,
+  then STRETCH) and, within it, the candidate nearest to entry. Previously path score and
+  then the higher reward decided within a class, which favoured the farthest point still in
+  the class. When no movement capacity is measured, the structural objective is kept as
+  before. Each selection records the rule that chose it (`selection`).
+- **What it is and is not.** It places the target; it is not an accepted rule and has not
+  been through `bybit-flow acceptance run`. Setups recorded under `execution-target-v1` keep
+  their frozen target; nothing re-selects an existing plan.
+- **Grades and gates: the rules are unchanged, the results are not.** The nearest viable
+  target has the least reward:risk margin above the minimum. The existing minimum net RR
+  check at the current executable price therefore fails sooner (`RR_DEGRADED`) once price
+  has moved from the planned entry towards the target, so fewer setups pass at chased
+  prices. The Target Reachability component also scores a different, nearer TP1, which
+  can change Setup Scores and grades. Neither effect is a reason to loosen the minimum RR.
+- **The card says how often a move of TP1's distance happened.** For a REACHABLE or
+  STRETCH target with measured capacity, a line on the target gives the share of
+  comparable past holding windows whose favourable move reached TP1's distance from the
+  price at which the setup was scored, from the stored capacity quantiles. It describes past
+  price movement, not a win rate.
+- **The holding deadline is the plan's time exit.** The card states that the plan ends at
+  the deadline if neither the stop nor TP1 is reached. For a setup whose entry was reached,
+  the follow-up message and the edited card say "TIME EXIT" instead of "TRACKING ENDED".
+  They say neither the stop nor TP1 was reached only when the record shows it: a price at
+  the deadline from fresh monitoring, a lifecycle that resolves on TP1 and no recorded TP1
+  touch. Otherwise they say the plan ends there and that whether the stop or TP1 was
+  reached while price was not observed is unknown. Price results remain estimates from
+  public prices, not account results. Lifecycle states, stored reasons and when messages
+  are sent are unchanged.
+- **Research rows name the target policy.** Setup exit-research rows carry `target_policy`,
+  so outcomes for targets chosen under v1 and v2 can be told apart.
+
 ## 2.12.0 — The Setup Score has a cost ceiling
 
 - **Cost relative to risk now limits the grade.** Trading cost entered the Setup Score

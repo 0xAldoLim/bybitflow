@@ -134,13 +134,41 @@ volume-weighted path density and obstacle strength remain in use. Tick-equivalen
 POC/HVN/VAH/VAL/AVWAP/reference aliases do not count independently.
 HEAVY_FRICTION caps target credit at 35; an intervening level alone does not veto.
 
-`execution-target-v1` preserves `structural_tp1` and considers at most 24
+`execution-target-v2` preserves `structural_tp1` and considers at most 24
 causal targets: the original objective, frozen intermediate structure/profile
-levels, and reserved q75/q90 capacity candidates. Prefer a reachable original
-structural objective; otherwise use mature reachability, weighted friction and
-after-cost RR. Every choice must respect direction, tick geometry and configured
-minimum net RR (default 2). No target beyond mature q90 qualifies. Unknown
-capacity does not invent a rejection.
+levels, and reserved q75/q90 capacity candidates. Every choice must respect
+direction, tick geometry and configured minimum net RR (default 2). No target
+beyond mature q90 qualifies. Unknown capacity does not invent a rejection.
+
+Among the viable candidates, the best measured reach class present wins
+(REACHABLE, then UNKNOWN, then STRETCH). Within a REACHABLE or STRETCH class the
+candidate nearest to entry is chosen (`selection: NEAREST_IN_CLASS`), including
+over a reachable structural objective; path score and after-cost RR are still
+recorded for every candidate but no longer favour a farther target. When no
+capacity is measured (UNKNOWN class) nothing justifies moving the objective: a
+viable structural objective is kept (`STRUCTURAL_UNMEASURED`), otherwise weighted
+friction and then after-cost RR decide (`PATH_THEN_RR_UNMEASURED`).
+
+This is a target-placement rule, not an accepted rule: it has not passed
+`bybit-flow acceptance run`. Setups recorded under `execution-target-v1` keep
+their frozen target; the target is chosen once, before the first snapshot, and
+never re-selected. Selection records `target_policy` in setup exit-research rows.
+
+No gate rule or score weight changes, but outcomes of both do. The nearest
+viable target has the least net-RR margin above the minimum, so the unchanged
+minimum net RR check at the current executable price (`RR_DEGRADED`) fails
+sooner once price has moved from the planned entry towards the target: fewer
+setups pass at chased prices. Target Reachability scores the chosen, nearer TP1,
+so Setup Scores and grades can change too. Neither effect is a reason to loosen the
+minimum RR.
+
+The card shows how often a move of TP1's distance happened: the share of
+comparable historical holding windows whose favourable move reached TP1's
+distance from the executable price at which the setup was scored, read from the
+stored capacity quantiles (at least half up to q50, 25-50% up to
+q75, 10-25% up to q90). It is shown only for REACHABLE or STRETCH targets with
+measured capacity. It describes past price movement, not a win rate, and no score
+or gate reads it.
 
 Backward levels are discarded before bounding the candidate set. A first target
 cannot cross the plan's existing second target; target ordering remains valid.

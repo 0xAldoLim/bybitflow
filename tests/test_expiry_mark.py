@@ -65,8 +65,8 @@ async def test_entered_setup_expires_with_favorable_cost_adjusted_mark(
     assert mark["estimated_net_r"] == pytest.approx(0.36)
     assert mark["account_fill_verified"] is False
     card = embed(signal.model_validate(saved), "http://localhost")["embeds"][0]
-    assert card["title"].startswith("TRACKING ENDED")
-    assert "Estimated profit" in next(f["value"] for f in card["fields"] if f["name"] == "At tracking end")
+    assert card["title"].startswith("TIME EXIT")
+    assert "Estimated profit" in next(f["value"] for f in card["fields"] if f["name"] == "At time exit")
     store.close()
 
 
@@ -128,7 +128,7 @@ async def test_reconciled_expiry_persists_mark_before_discord_update(settings, s
     assert saved["state"] == "EXPIRED"
     assert saved["evidence"]["expiry_mark"]["estimated_net_r"] == pytest.approx(0.36)
     assert embed(signal.model_validate(saved), "http://localhost")["embeds"][0]["title"].startswith(
-        "TRACKING ENDED"
+        "TIME EXIT"
     )
     notifier.send_research.assert_awaited_once()
     store.close()

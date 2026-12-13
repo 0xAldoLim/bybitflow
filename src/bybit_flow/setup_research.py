@@ -92,6 +92,8 @@ def register(store, signal, now, stage="decision"):
         cost_per_base=cost,
         structural_tp1=e.get("structural_tp1", signal.tp1),
         execution_tp1=signal.tp1,
+        # The target-selection policy that chose execution_tp1 (v1 and v2 differ).
+        target_policy=e.get("production_policies", {}).get("target"),
         entry_deadline_ms=entry_window,
         deadline_ms=deadline,
         decay_after_ms=decision + signal.expected_hold_min * 60000,
@@ -145,6 +147,7 @@ DELAY_FROZEN = (
     "cost_per_base",
     "structural_tp1",
     "execution_tp1",
+    "target_policy",
     "entry_deadline_ms",
     "deadline_ms",
     "decay_after_ms",

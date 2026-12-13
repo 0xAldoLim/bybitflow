@@ -116,6 +116,31 @@ def not_sent_reason(status):
     return code if code in REASONS else "LIVE_CHECK_FAILED"
 
 
+def deadline_observed(signal):
+    """True only when the stored record shows neither the stop nor TP1 was reached by the deadline.
+
+    That needs a deadline price (lifecycle stores ``expiry_mark`` only with fresh, gap-free
+    monitoring), a horizon whose lifecycle resolves on TP1 (not LEGACY), and no recorded TP1
+    touch. Missing evidence never reads as an outcome.
+    """
+    e = signal.evidence
+    return bool(
+        isinstance(e.get("expiry_mark"), dict)
+        and e["expiry_mark"].get("mark_price") is not None
+        and signal.horizon_profile != "LEGACY"
+        and e.get("tp1_touch_ms") is None
+    )
+
+
+def time_exit_text(signal):
+    if deadline_observed(signal):
+        return "Time exit: the holding period ended with neither the stop nor TP1 reached, so the plan ended."
+    return (
+        "Time exit: the holding period ended and the plan ends here. Whether the stop or TP1 was "
+        "reached while price was not observed is unknown."
+    )
+
+
 def embed(signal, dashboard_url, risk_usd=0):
 
     s = signal
@@ -123,6 +148,8 @@ def embed(signal, dashboard_url, risk_usd=0):
     terminal = s.state in {"INVALIDATED", "EXPIRED", "RESOLVED"}
     monitoring_event = s.coverage.get("monitoring_event")
     tracking_end = s.state == "EXPIRED" and s.coverage.get("tracking_end")
+    # An entered setup that reached its holding deadline ended at the plan's time exit.
+    time_exit = bool(tracking_end and s.evidence.get("observed_entry_ms") is not None)
     expiry_mark = s.evidence.get("expiry_mark") if tracking_end else None
     if terminal and monitoring_event in {"paused", "resumed"}:
         monitoring_event = None
@@ -145,11 +172,12 @@ def embed(signal, dashboard_url, risk_usd=0):
     result = price_result(s)
     if result:
         status = "TP1 REACHED" if result == "TARGET" else "STOP REACHED"
+    ended = "TIME EXIT" if time_exit else "TRACKING ENDED"
     if tracking_end:
-        status = "TRACKING ENDED"
+        status = ended
 
     if monitoring_update:
-        status = {"paused": "MONITORING PAUSED", "resumed": "MONITORING RESUMED", "ended": "TRACKING ENDED"}[
+        status = {"paused": "MONITORING PAUSED", "resumed": "MONITORING RESUMED", "ended": ended}[
             monitoring_event
         ]
 
@@ -165,9 +193,12 @@ def embed(signal, dashboard_url, risk_usd=0):
             {
                 "paused": "Live data interrupted. Monitoring is paused; this is not a stop-loss hit or setup invalidation. Do not open a new entry while data is unavailable.",
                 "resumed": "Historical catch-up is complete and live data is fresh. Monitoring resumed.",
-                "ended": "The tracking period has ended. Any price result below is an estimate, not an account fill."
-                if expiry_mark
-                else "The tracking period has ended. This does not establish a profit, loss, or account fill.",
+                "ended": (time_exit_text(s) if time_exit else "The tracking period has ended.")
+                + (
+                    " Any price result below is an estimate, not an account fill."
+                    if expiry_mark
+                    else " This does not establish a profit, loss, or account fill."
+                ),
             }[monitoring_event],
         )
 
@@ -178,7 +209,9 @@ def embed(signal, dashboard_url, risk_usd=0):
             s.invalidation
             if s.state == "INVALIDATED"
             else (
-                "The tracking period has ended."
+                time_exit_text(s)
+                if time_exit
+                else "The tracking period has ended."
                 if tracking_end
                 else "The entry window has ended."
                 if s.state == "EXPIRED"
@@ -218,14 +251,23 @@ def embed(signal, dashboard_url, risk_usd=0):
 
         field("Stop loss", f"{s.stop:g}", True)
 
-        field("Targets", f"TP1 {s.tp1:g}\nTP2 {s.tp2:g}", True)
+        from .setup_presentation import reach_line
+
+        targets = f"TP1 {s.tp1:g}\nTP2 {s.tp2:g}"
+        reach = reach_line(s)
+        if reach:
+            targets += "\n" + reach
+        field("Targets", targets, True)
 
         deadline = min(s.expires_ms, s.trigger_expires_ms or s.expires_ms)
 
         timing = f"Entry valid until <t:{deadline // 1000}:t> · expires <t:{deadline // 1000}:R>"
 
         if s.holding_deadline_ms:
-            timing += f"\nTracking ends <t:{s.holding_deadline_ms // 1000}:F> (local time)"
+            timing += (
+                f"\nTime exit <t:{s.holding_deadline_ms // 1000}:F> (local time): "
+                "the plan ends there if neither the stop nor TP1 is reached"
+            )
 
         field("Timing", timing)
 
@@ -365,6 +407,7 @@ def embed(signal, dashboard_url, risk_usd=0):
                 )
 
     if tracking_end:
+        at_end = "At time exit" if time_exit else "At tracking end"
         if expiry_mark:
             method = (
                 "last original-exchange trade"
@@ -380,13 +423,13 @@ def embed(signal, dashboard_url, risk_usd=0):
                     f"{net_r:+.2f}R ({expiry_mark['estimated_net_pct']:+.2f}%) after assumed costs"
                 )
             field(
-                "At tracking end",
+                at_end,
                 f"Entry {s.entry:g} → observed {expiry_mark['mark_price']:g} · {outcome}\n"
                 f"{method}; no account exit or fill verified. Record your actual close in the paper journal.",
             )
         else:
             field(
-                "At tracking end",
+                at_end,
                 "No reliable price near the deadline or entry-zone evidence was available; profit or loss is unknown.",
             )
 
@@ -525,8 +568,14 @@ def result_message(signal, dashboard_url):
         title, color = "ENTRY NOT REACHED", 0xE6A23C
         text = "The entry window ended without a public trade in the entry zone. The entry was never reached."
     elif s.state == "EXPIRED":
-        title, color = "TRACKING ENDED", 0xE6A23C
-        text = "The tracking period ended after price reached the entry zone."
+        title, color = "TIME EXIT", 0xE6A23C
+        text = (
+            "The holding period ended after price reached the entry zone, with neither the stop nor TP1 "
+            "reached. The plan ends at the price at this time exit."
+            if deadline_observed(s)
+            else "The holding period ended after price reached the entry zone, and the plan ends here. "
+            "Whether the stop or TP1 was reached while price was not observed is unknown."
+        )
         mark = s.evidence.get("expiry_mark")
         if mark and mark.get("estimated_net_r") is not None:
             text += (

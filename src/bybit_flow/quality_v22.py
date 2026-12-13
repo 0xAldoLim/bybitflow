@@ -5,7 +5,7 @@ from copy import deepcopy
 from . import quality_v211
 from .impact_efficiency import assess as impact
 from .setup_common import envelope, number
-from .target_reachability import movement_capacity, select_target
+from .target_reachability import TARGET_POLICY, movement_capacity, select_target
 
 POLICY = "trade-validity-v22"
 SCORE_PROFILE = "bybitflow-v22-setup-1"
@@ -35,7 +35,7 @@ def prepare_generation(signal, bars, now, settings, instrument, book, funding_ra
         signal.risk = evaluate_risk(signal, instrument, settings, book, funding_rate=funding_rate)
     signal.evidence["production_policies"].update(
         scoring=SCORE_PROFILE,
-        target="execution-target-v1",
+        target=TARGET_POLICY,
         stop_viability="stop-viability-v1",
         reachability="target-reachability-v1",
         impact="impact-efficiency-v1",

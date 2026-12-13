@@ -97,6 +97,33 @@ That section tested a different rule, a fixed minimum stop of 150 bps, and
 rejected it as a profitable rule. This ceiling has not been through
 `bybit-flow acceptance run`; it limits cost drag only.
 
+### Execution target and time exit
+
+New setups choose TP1 under `execution-target-v2`: among the viable candidates
+(minimum net RR, before TP2, not beyond the q90 movement capacity), the nearest
+one in the best measured reach class, REACHABLE before STRETCH. With no measured
+capacity the structural objective is kept. Setups recorded under
+`execution-target-v1` keep their frozen target. The rule places the target; it
+is not an accepted rule.
+
+No score weight or gate rule changes, but the results do. The nearest viable
+target has the least reward:risk margin above the minimum, so the unchanged
+minimum net RR check at the current executable price fails sooner
+(`RR_DEGRADED`) when price has moved from the planned entry towards the target:
+fewer setups pass at chased prices. The Target Reachability component scores the
+chosen, nearer TP1, which can change Setup Scores and grades. Neither effect is a
+reason to loosen the minimum RR.
+
+The card states how often a move of TP1's distance from the scored price
+happened in comparable past holding windows, from the stored capacity quantiles.
+That is a description of past price movement, not a win rate. The holding
+deadline is the plan's time exit: when neither the stop nor TP1 is reached by
+then, the plan ends at that price, and the follow-up message is titled "TIME
+EXIT". The message says neither level was reached only when monitoring recorded a
+price at the deadline and no TP1 touch; otherwise it says that is unknown. Any
+price result at the time exit is an estimate from public prices, not an account
+result.
+
 ## Historical v2 / v2.1 rubric
 
 Existing v2 `candidate-v20` plans use `bybitflow-v2-evidence-1`. The v2.1

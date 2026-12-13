@@ -10,6 +10,10 @@ from .risk import execution_cost
 from .setup_common import causal, clamp, envelope, number, positive, quantile
 
 POLICY = "target-reachability-v1"
+# Execution-target selection for new setups. Records frozen under the earlier
+# "execution-target-v1" keep their target; nothing re-selects an existing plan.
+TARGET_POLICY = "execution-target-v2"
+CLASS_RANK = {"REACHABLE": 2, "UNKNOWN": 1, "STRETCH": 0}
 MAX_BARS = 512
 MIN_SAMPLES = 20
 MAX_TARGETS = 24
@@ -131,6 +135,43 @@ def reachability(signal, target, price, capacity, now):
         target_noise=distance / noise if number(distance) and positive(noise) else None,
         capacity=capacity,
         score={"REACHABLE": 90.0, "STRETCH": 40.0, "LOW_REACHABILITY": 10.0}.get(state),
+    )
+
+
+def reach_band(reach):
+    """How often the target's distance was covered, read from stored reachability evidence.
+
+    The share of comparable past windows whose favourable move was at least the target
+    distance, bounded by the stored capacity quantiles. Display only: never recomputed
+    from bars, never a hit probability, and no score or gate reads it.
+    """
+    reach = reach or {}
+    # The scored evidence nests the reachability envelope; accept either shape.
+    if isinstance(reach.get("reachability"), dict):
+        reach = reach["reachability"]
+    capacity = reach.get("capacity") or {}
+    distance = reach.get("target_setup_atr")
+    q50, q75, q90 = (capacity.get(f"q{q}_atr") for q in (50, 75, 90))
+    if (
+        reach.get("state") not in {"REACHABLE", "STRETCH"}
+        or capacity.get("state") != "READY"
+        or not positive(distance)
+        or not all(number(v) for v in (q50, q75, q90))
+    ):
+        return None
+    if distance <= q50:
+        low, high = 0.50, 1.00
+    elif distance <= q75:
+        low, high = 0.25, 0.50
+    elif distance <= q90:
+        low, high = 0.10, 0.25
+    else:
+        return None
+    return dict(
+        low=low,
+        high=high,
+        samples=capacity.get("samples"),
+        horizon_minutes=capacity.get("horizon_minutes"),
     )
 
 
@@ -276,28 +317,36 @@ def select_target(signal, capacity, now, minimum_rr=1.5):
             )
         )
     viable = [r for r in choices if r["viable"]]
-    preferred = next(
-        (r for r in viable if r["target"] == structural and r["reachability"] in {"REACHABLE", "UNKNOWN"}),
-        None,
-    )
-    if preferred is None and viable:
-        # Reachability first, then volume-weighted path, then economic RR.
-        preferred = max(
-            viable,
-            key=lambda r: (
-                {"REACHABLE": 2, "UNKNOWN": 1, "STRETCH": 0}[r["reachability"]],
-                r["path_score"] if r["path_score"] is not None else 0,
-                r["net_rr"],
-            ),
-        )
+    preferred, selection = None, None
+    if viable:
+        best = max(CLASS_RANK[r["reachability"]] for r in viable)
+        same = [r for r in viable if CLASS_RANK[r["reachability"]] == best]
+        if best == CLASS_RANK["UNKNOWN"]:
+            # No usable capacity: nothing measured justifies moving the structural
+            # objective, so the v1 preference stands (structural, then path, then RR).
+            preferred = next((r for r in same if r["target"] == structural), None)
+            selection = "STRUCTURAL_UNMEASURED" if preferred else "PATH_THEN_RR_UNMEASURED"
+            if preferred is None:
+                preferred = max(
+                    same,
+                    key=lambda r: (r["path_score"] if r["path_score"] is not None else 0, r["net_rr"]),
+                )
+        else:
+            # Measured reach class: the nearest viable candidate. Path score and net
+            # RR stay recorded in choices but no longer favour a farther target.
+            preferred = min(same, key=lambda r: sign * (r["target"] - signal.entry))
+            selection = "NEAREST_IN_CLASS"
     return envelope(
         signal,
-        "execution-target-v1",
+        TARGET_POLICY,
         now,
         structural_tp1=structural,
         execution_tp1=preferred["target"] if preferred else None,
         state="VIABLE" if preferred else "UNKNOWN" if not valid_cost else "UNTRADEABLE",
         reason=None if preferred else "TARGET_GEOMETRY_UNTRADEABLE" if valid_cost else "TARGET_COST_UNKNOWN",
+        selection=selection,
         choices=choices,
-        assumptions="Fixed causal capacity q75/q90 and configured minimum RR; no fitted target or success probability",
+        assumptions="Nearest viable candidate in the best measured reach class (REACHABLE before STRETCH; "
+        "capacity q75/q90); structural objective when capacity is unknown; configured minimum RR; "
+        "no fitted target or success probability",
     )
