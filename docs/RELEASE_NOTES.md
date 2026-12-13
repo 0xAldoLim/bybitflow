@@ -1,5 +1,16 @@
 # Release notes
 
+## 2.14.1 — A missing outcome model reads as missing; horizons listed in the example settings
+
+- **A missing outcome model or acceptance report is reported as missing.** The loader
+  raised an error for a file that was not there, so the documented "no outcome model"
+  result never occurred. A missing file now loads as absent and is read again when it
+  appears: the outcome grade is F with the basis `NO_OUTCOME_MODEL`, and a rule with no
+  report is `NOT_EVALUATED`. An unreadable file is still an error.
+- **`FLOW_HORIZON_PROFILES` is in `.env.example`.** The setting already existed: it lists
+  the horizons the scanner builds setups for. Removing one stops new setups on it; setups
+  already open on it are monitored to their end.
+
 ## 2.14.0 — A minimum outcome grade for new alerts
 
 - **New alerts need a minimum outcome grade as well.** The outcome grade, measured from

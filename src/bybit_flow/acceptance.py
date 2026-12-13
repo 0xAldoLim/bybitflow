@@ -836,7 +836,8 @@ _cache = {}
 def _load(path):
     path = Path(path)
     stamp = path.stat().st_mtime_ns if path.exists() else None
-    if _cache.get(path, (None, None))[0] != stamp:
+    # A missing file is cached as None too, so it reads as "no file", not a KeyError.
+    if path not in _cache or _cache[path][0] != stamp:
         _cache[path] = (stamp, json.loads(path.read_text()) if stamp else None)
     return _cache[path][1]
 

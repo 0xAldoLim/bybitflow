@@ -330,9 +330,36 @@ async def test_measured_low_grade_is_not_reported_as_unavailable(
     store.close()
 
 
-# A missing file raises KeyError inside acceptance._load today; either way the setup is
-# held as unavailable, never reported as a measured grade.
-@pytest.mark.parametrize("content,error", [(None, "KeyError"), ("{not json", "JSONDecodeError")])
+def test_missing_file_loads_as_none_and_is_reread_when_it_appears(tmp_path):
+    path = tmp_path / "outcome_model.json"
+    assert acceptance._load(path) is None
+    assert acceptance._load(path) is None
+    path.write_text('{"version": "x"}')
+    assert acceptance._load(path) == {"version": "x"}
+
+
+async def test_missing_model_is_held_as_no_model(
+    settings, signal, notification_clock, monkeypatch, tmp_path, caplog
+):
+    monkeypatch.setattr(acceptance, "MODEL_FILE", tmp_path / "outcome_model.json")
+    signal.state = "CONFIRMED"
+    store = Store(settings.data_dir)
+    store.signal(signal)
+    posts, transport = transport_recorder()
+    notifier = Notifier(configured(settings, min_outcome_grade="D"), store, transport)
+    with caplog.at_level("WARNING", logger="bybit_flow.notifications"):
+        assert await notifier.send_research(signal) == "blocked:OUTCOME_GRADE_UNAVAILABLE"
+    assert signal.evidence["outcome_grade"]["basis"] == "NO_OUTCOME_MODEL"
+    assert held(store, signal.id) == "OUTCOME_GRADE_UNAVAILABLE"
+    assert [r.getMessage() for r in caplog.records] == [
+        "outcome grade unavailable (NO_OUTCOME_MODEL); the setup is held"
+    ]
+    assert not posts
+    store.close()
+
+
+# An unreadable file is an error, held as unavailable, never reported as a measured grade.
+@pytest.mark.parametrize("content,error", [("{not json", "JSONDecodeError")])
 async def test_missing_or_unreadable_model_is_held(
     settings, signal, notification_clock, monkeypatch, tmp_path, caplog, content, error
 ):
