@@ -176,12 +176,17 @@ function setupAssessment(s, research) {
   const snap = e.delivery_execution_snapshot || {}, target = e.target_reachability || {};
   const stop = e.stop_viability || {}, flow = e.impact_efficiency || {};
   const current = s.coverage?.v22_current;
+  const grade = e.outcome_grade || {};
+  const outcome = ["CALIBRATED_MODEL", "RULE_EXPECTANCY"].includes(grade.basis) && grade.grade && grade.expected_r != null && Number.isFinite(Number(grade.expected_r))
+    ? `Outcome grade ${escape(grade.grade)}: setups like this averaged ${signedR(grade.expected_r)} after costs in replay${grade.n == null ? "" : ` (n ${number(grade.n, 0)})`}. A replay measurement, not a win probability.`
+    : e.outcome_grade ? "Outcome grade not measured." : "Outcome grade not recorded.";
   const components = [
     ...Object.entries(v.evidence?.components || {}),
     ...Object.entries(v.tradeability?.components || {}),
   ];
   return panel("Setup Score · v2.2",
     `<p><strong>${number(v.setup_score, 1)} / 100 · ${escape(s.raw_tier)}</strong> · Deterministic setup quality, not a win probability.</p>` +
+    `<p>${outcome}</p>` +
     `<p>Evidence coverage: ${number(v.evidence?.known_weight, 0)}% · tradeability coverage: ${number(v.tradeability?.known_weight, 0)}%. Missing evidence earns no supporting credit; coverage is not a win probability. The published score is unchanged.</p>` +
     `<p>Target ${number(s.tp1, 8)} · structural objective ${number(e.structural_tp1, 8)} · reachability ${escape(target.state || "UNKNOWN")} · stop ${escape(stop.state || "UNKNOWN")}</p>` +
     `<p>Flow response ${escape(flow.state || "UNKNOWN")} · OFI ${escape(e.event_ofi?.state || "UNAVAILABLE")}</p>` +

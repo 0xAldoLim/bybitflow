@@ -99,6 +99,31 @@ def reach_line(signal):
     )
 
 
+MEASURED_BASES = {"CALIBRATED_MODEL", "RULE_EXPECTANCY"}
+
+
+def outcome_line(signal):
+    """The stored outcome grade in plain words: a replay measurement, not a win rate.
+
+    "not recorded" when the setup carries no grade; "not measured" when it carries one
+    without a measurement behind it (no model, rule not evaluated, a model error).
+    """
+    grade = signal.evidence.get("outcome_grade")
+    if not isinstance(grade, dict):
+        return "Outcome grade not recorded"
+    if (
+        grade.get("basis") not in MEASURED_BASES
+        or not grade.get("grade")
+        or not number(grade.get("expected_r"))
+    ):
+        return "Outcome grade not measured"
+    samples = f" (n {grade['n']:,})" if number(grade.get("n")) else ""
+    return (
+        f"Outcome grade {grade['grade']}: setups like this averaged {grade['expected_r']:+.2f}R "
+        f"after costs in replay{samples}"
+    )
+
+
 def embed(signal, dashboard_url, risk_usd=0):
     s, e = signal, signal.evidence
     v = e.get("v22") or {}
@@ -211,6 +236,7 @@ def embed(signal, dashboard_url, risk_usd=0):
             dict(
                 title=f"NEW SETUP · {s.symbol} {s.direction}",
                 description=f"**Setup Score {s.quality:.1f}/100 · {s.raw_tier}**\n"
+                f"{outcome_line(s)}\n"
                 f"{label(s.horizon_profile)} · {s.expected_hold_min / 60:g}–{s.expected_hold_max / 60:g} hours · "
                 f"{label(s.family)} · {s.source.capitalize()}",
                 url=f"{dashboard_url.rstrip('/')}/#signal/{s.id}",

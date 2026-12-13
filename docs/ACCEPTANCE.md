@@ -55,7 +55,10 @@ What round 2 established:
 Outcome grades at this release: short intraday F, core intraday E to F, swing D
 to C. The grade model ranks setups out of sample (best tenth +0.00R, worst
 tenth −0.71R), but what it ranks is cost: wider stops lose less to fees. No
-group of setups has a positive expectation.
+group of setups has a positive expectation. Those per-rule grades (which reach
+C) are used for an alert only when the model shows no skill; with the current
+model, which does, each alert's grade comes from its calibration table, where
+no group grades above D.
 
 ## Replication of the one lead: closed
 
@@ -456,6 +459,7 @@ hiding an edge.
 | `FLOW_ACCEPTANCE_GATE` | `report` | `report`: each alert carries its rule's record. `enforce`: only ACCEPTED rules are delivered. `off`: ignored. |
 | `FLOW_ALERT_BLOCKED_RULES` | `["CORE_INTRADAY\|trend_pullback"]` | Rules never delivered, whatever their score. The default is the one rule shown to be wrong-sided. `[]` sends every rule. |
 | `FLOW_GRADE_SOURCE` | `setup_score` | `outcome`: `FLOW_MIN_ALERT_TIER` compares the outcome grade instead of the Setup Score. |
+| `FLOW_MIN_OUTCOME_GRADE` | `D` | A new alert also needs at least this outcome grade, in addition to `FLOW_MIN_ALERT_TIER`. `F` turns it off. |
 
 With today's verdicts, `enforce` delivers nothing. Both settings are correct
 readings of the evidence; neither is a malfunction.
@@ -475,6 +479,17 @@ the grades themselves are checked against what happens.
 
 The top five grades require a *proven* lower bound. A good-looking average on a
 small sample is a C.
+
+The outcome grade is a replay measurement, not an accepted rule. It ranks
+setups out of sample, so `FLOW_MIN_OUTCOME_GRADE` (default `D`) uses it to hold
+back the setups measured as worst; that removes the worst group and does not
+make any setup profitable. With the current model no setup grades above D, so
+the default delivers only the best-measured group and a stricter value delivers
+nothing. A setup without a measured grade is held. Each card shows the
+stored outcome grade next to the Setup Score, as the average result after costs
+of comparable replayed setups. Otherwise the card says the grade was not
+measured, or not recorded when the setup carries no grade at all. The rule
+record on the card no longer repeats the grade.
 
 ## Where this leaves the search
 

@@ -97,6 +97,37 @@ That section tested a different rule, a fixed minimum stop of 150 bps, and
 rejected it as a profitable rule. This ceiling has not been through
 `bybit-flow acceptance run`; it limits cost drag only.
 
+### Delivery: minimum grade and minimum outcome grade
+
+A new setup reaches Discord only when it passes two checks:
+
+1. `FLOW_MIN_ALERT_TIER` (default `C`), against the Setup Score grade, or
+   against the outcome grade when `FLOW_GRADE_SOURCE=outcome`. This check is
+   unchanged, including the cost ceiling above.
+2. `FLOW_MIN_OUTCOME_GRADE` (default `D`), against the setup's
+   [outcome grade](ACCEPTANCE.md#outcome-grades): the average result after
+   costs of comparable setups in the replay. `F` turns it off.
+
+Both are checked when the setup is first considered, again after the live check
+before delivery (before the alert claims an identity or records a delivery
+attempt), and once more just before the card is posted. The outcome grade is
+stored on the setup before its card is built, and later checks use that stored
+grade, so the card shows the grade that decided. If no measured grade exists (no
+model file, an unreadable one, a rule the model has not evaluated, or a model
+error), the setup is held and a warning is logged once per cause.
+
+A held setup is recorded once in the daily status. Gates and the first check
+keep their reasons; a setup that fails only the outcome requirement is counted
+as "measured outcome grade below the minimum", or as "outcome grade could not
+be measured" when no measured grade exists. Related setups are checked one by
+one: a held setup never joins another alert's group. An alert already delivered
+is never re-checked; its updates and follow-up messages are unaffected.
+
+The outcome grade is a replay measurement, not an accepted rule. The requirement
+removes the setups measured as worst; it does not make any setup profitable.
+With the current model no setup grades above D, so the default `D` delivers only
+the best-measured group and any stricter value delivers nothing.
+
 ### Execution target and time exit
 
 New setups choose TP1 under `execution-target-v2`: among the viable candidates

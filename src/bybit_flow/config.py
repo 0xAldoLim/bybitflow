@@ -88,6 +88,10 @@ class Settings(BaseSettings):
     # Which grade FLOW_MIN_ALERT_TIER compares: the designed Setup Score, or the
     # grade measured from outcomes of setups like this one (bybit-flow acceptance).
     grade_source: Literal["setup_score", "outcome"] = "setup_score"
+    # Lowest outcome grade (measured from replayed outcomes of setups like this one)
+    # delivered to Discord, required in addition to FLOW_MIN_ALERT_TIER. It removes the
+    # setups measured as worst; it does not make any setup profitable. "F" turns it off.
+    min_outcome_grade: Literal["SSS", "SS", "S", "A", "B", "C", "D", "E", "F"] = "D"
     # Cost ceiling on the Setup Score: a setup whose current execution cost is more than
     # this fraction of its risk (distance to the stop) scores at most one tier below C.
     # It limits cost drag; it is not evidence of a profitable rule. 0 turns it off.

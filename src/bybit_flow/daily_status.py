@@ -17,6 +17,8 @@ BLOCKS = "delivery_blocks_v1"
 REASONS = {
     "BELOW_MIN_ALERT_TIER": "below the minimum grade",
     "COST_ABOVE_RISK_LIMIT": "cost too high for the stop distance (cost ceiling)",
+    "BELOW_MIN_OUTCOME_GRADE": "measured outcome grade below the minimum",
+    "OUTCOME_GRADE_UNAVAILABLE": "outcome grade could not be measured",
     "RULE_BLOCKED": "rule blocked as wrong-sided",
     "KILL_ZONE_QUIET": "found in the quiet hour before a session open",
     "RULE_NOT_ACCEPTED": "rule not accepted",

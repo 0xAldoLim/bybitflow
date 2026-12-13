@@ -206,7 +206,8 @@ async def test_gate_modes(settings, signal, notification_clock, monkeypatch, gat
         assert field["name"] == "Proven record of this rule"
         if verdict_value == "REJECTED":
             assert "NOT PROVEN: 49.0% reached +1R before -1R on 6,351" in field["value"]
-            assert "Outcome grade E (expected -0.32R per trade)" in field["value"]
+            # The outcome grade is shown once, under the headline, not in the rule record.
+            assert "Outcome grade" not in field["value"]
         assert signal.evidence["outcome_grade"]["grade"] == "E"
     if gate == "off":
         assert "rule_evidence" not in signal.evidence

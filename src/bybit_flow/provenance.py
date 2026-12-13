@@ -44,6 +44,7 @@ CONFIG_FIELDS = (
     "min_alert_tier",
     "min_daily_turnover",
     "min_net_rr",
+    "min_outcome_grade",
     "ml_enabled",
     "ml_filter_research",
     "ml_generation_snapshots",

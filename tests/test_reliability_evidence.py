@@ -220,6 +220,7 @@ def test_config_digest_is_redacted_stable_and_version_has_schema(settings):
     # Operational values that differ from the test fixture; restore them.
     other.rest_requests_per_second = settings.rest_requests_per_second
     other.min_alert_tier = settings.min_alert_tier
+    other.min_outcome_grade = settings.min_outcome_grade
     other.acceptance_gate = settings.acceptance_gate
     other.alert_blocked_rules = settings.alert_blocked_rules
     other.daily_status = settings.daily_status
@@ -227,7 +228,7 @@ def test_config_digest_is_redacted_stable_and_version_has_schema(settings):
     assert not any(v in json.dumps(first) for v in ("TOPSECRET", "secret.invalid", "data_dir", "equity"))
     store = Store(settings.data_dir)
     result = status(store, settings)
-    assert result["version"] == "2.13.0" and result["database"]["level"] == "014"
+    assert result["version"] == "2.14.0" and result["database"]["level"] == "014"
     store.close()
 
 

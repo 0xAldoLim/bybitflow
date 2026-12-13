@@ -1,5 +1,35 @@
 # Release notes
 
+## 2.14.0 — A minimum outcome grade for new alerts
+
+- **New alerts need a minimum outcome grade as well.** The outcome grade, measured from
+  replayed outcomes of setups like this one, ranks results out of sample; the Setup Score
+  grade does not. A new setup is now delivered only when it passes the existing minimum
+  grade check exactly as before (`FLOW_MIN_ALERT_TIER`, with either `FLOW_GRADE_SOURCE`)
+  and its outcome grade is at least `FLOW_MIN_OUTCOME_GRADE` (default `D`). `F` turns the
+  requirement off. Nothing existing is loosened or bypassed.
+- **What it is and is not.** The outcome grade is a replay measurement, not an accepted
+  rule. The requirement removes the setups measured as worst; it does not make any setup
+  profitable. With the current model no setup grades above D, so the default delivers
+  only the best-measured group and a stricter value delivers nothing.
+- **Held like a low grade.** The requirement is checked at the same points as the minimum
+  grade: when the setup is first considered, after the live check before it claims an
+  alert identity, and just before the card is posted. A held setup is recorded once, as
+  "measured outcome grade below the minimum" (`BELOW_MIN_OUTCOME_GRADE`) in the daily
+  status, and writes nothing on later passes. Gates, the minimum grade and the cost
+  ceiling keep their reasons when they also apply. A setup with no measured grade (no
+  model, a rule the model has not evaluated, or a model error) is also held, recorded as
+  "outcome grade could not be measured" (`OUTCOME_GRADE_UNAVAILABLE`), and a warning is
+  logged once per cause. With `FLOW_MIN_OUTCOME_GRADE=F` the acceptance gate and grade
+  source handle the model exactly as in 2.13.0.
+- **The card shows the outcome grade.** Under the Setup Score headline, a line gives the
+  stored outcome grade and the average result after costs of comparable replayed setups,
+  or says the grade was not measured (or not recorded, when the setup carries none). The
+  rule record on the card no longer repeats the grade. The dashboard's Setup Score panel
+  shows the same line.
+- **Nothing already delivered changes.** Delivered alerts are never re-checked; their
+  updates, follow-up messages and terminal messages are sent as before.
+
 ## 2.13.0 — Nearest reachable target, a stated reach band and a time exit
 
 - **The execution target is the nearest one in its reach class.** Target selection

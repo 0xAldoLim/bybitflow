@@ -1,6 +1,7 @@
 import asyncio
 import contextvars
 import json
+import logging
 import math
 import sqlite3
 from datetime import datetime, timezone
@@ -22,6 +23,9 @@ FOLLOWUP_SPACING_SECONDS = 0.5
 # Requests made so far in the current terminal/follow-up pass; None outside a pass, so
 # initials and other tasks are never paced.
 PASS_REQUESTS = contextvars.ContextVar("bybitflow_followup_pass", default=None)
+# Exception types already logged by the outcome grade check: one warning each per process.
+GRADE_ERRORS_LOGGED = set()
+log = logging.getLogger(__name__)
 
 
 def worker_pass():
@@ -161,6 +165,7 @@ def embed(signal, dashboard_url, risk_usd=0):
             from .setup_presentation import embed as setup_embed
 
             return setup_embed(s, dashboard_url, risk_usd)
+    from .setup_presentation import outcome_line
 
     status = {
         "CONFIRMED": "NEW SETUP",
@@ -455,7 +460,11 @@ def embed(signal, dashboard_url, risk_usd=0):
                     else "**INTRADAY · up to 4 hours**"
                 )
                 + f"\n{s.raw_tier} · {s.quality:.1f}/100 quality · {s.source.capitalize()}"
-                + ("\nUpdate only · no new entry" if terminal or monitoring_update else ""),
+                + (
+                    "\nUpdate only · no new entry"
+                    if terminal or monitoring_update
+                    else "\n" + outcome_line(s)
+                ),
                 "url": f"{dashboard_url.rstrip('/')}/#signal/{s.id}",
                 "color": color,
                 "timestamp": iso(now_ms() if terminal or monitoring_update else s.created_ms),
@@ -680,6 +689,86 @@ class Notifier:
                 return "COST_ABOVE_RISK_LIMIT"
         return "BELOW_MIN_ALERT_TIER"
 
+    def outcome_grade_required(self):
+        """True when FLOW_MIN_OUTCOME_GRADE asks for more than grade F."""
+        return getattr(self.settings, "min_outcome_grade", "F") != "F"
+
+    @staticmethod
+    def compute_grade(signal):
+        """The outcome grade from the model file (cached on its mtime). Fails closed as F.
+
+        A model that raises gives grade F with the basis OUTCOME_GRADE_ERROR, so the
+        failure is never reported as a measured grade. Logged once per exception type.
+        """
+        from .acceptance import outcome_grade
+
+        try:
+            return outcome_grade(signal)
+        except Exception as exc:
+            error = type(exc).__name__
+            if error not in GRADE_ERRORS_LOGGED:
+                GRADE_ERRORS_LOGGED.add(error)
+                log.warning("outcome grade could not be computed (%s); the setup is held", error)
+            return dict(
+                grade="F", basis="OUTCOME_GRADE_ERROR", error_type=error, expected_r=None, lower_r=None
+            )
+
+    def outcome_grade_for(self, signal):
+        """The grade recorded by attach_proof and the outcome grade source.
+
+        With FLOW_MIN_OUTCOME_GRADE=F this is the model call exactly as before; an error
+        still propagates. With the requirement on, a failure is recorded as an error grade
+        and the setup is held.
+        """
+        if self.outcome_grade_required():
+            return self.compute_grade(signal)
+        from .acceptance import outcome_grade
+
+        return outcome_grade(signal)
+
+    @classmethod
+    def measured_grade(cls, signal):
+        """The setup's outcome grade: the one stored on it, else computed now."""
+        stored = signal.evidence.get("outcome_grade")
+        if isinstance(stored, dict) and stored.get("grade"):
+            return stored
+        return cls.compute_grade(signal)
+
+    def outcome_block(self, signal):
+        """Why the outcome grade requirement holds a setup, or None when it passes.
+
+        OUTCOME_GRADE_UNAVAILABLE when no measured grade exists (no model, rule not
+        evaluated, a model error); BELOW_MIN_OUTCOME_GRADE for a measured grade below
+        the minimum. Both hold the setup.
+        """
+        if not self.outcome_grade_required():
+            return None
+        from .scorecard import TIERS
+        from .setup_presentation import MEASURED_BASES
+
+        measured = self.measured_grade(signal)
+        grade = measured.get("grade")
+        basis = measured.get("basis")
+        if basis not in MEASURED_BASES or grade not in TIERS:
+            # Model errors are logged where they are caught; other bases once each here.
+            if basis != "OUTCOME_GRADE_ERROR" and str(basis) not in GRADE_ERRORS_LOGGED:
+                GRADE_ERRORS_LOGGED.add(str(basis))
+                log.warning("outcome grade unavailable (%s); the setup is held", basis)
+            return "OUTCOME_GRADE_UNAVAILABLE"
+        if TIERS.index(grade) > TIERS.index(self.settings.min_outcome_grade):
+            return "BELOW_MIN_OUTCOME_GRADE"
+        return None
+
+    def delivery_block(self, signal):
+        """Why a new setup is held by its grade, or None when it may be sent.
+
+        The minimum-tier check and its reasons come first, unchanged; the outcome grade
+        requirement is applied only to a setup that passes it.
+        """
+        if not self.meets_min_tier(signal):
+            return self.grade_block(signal)
+        return self.outcome_block(signal)
+
     def graded(self, signal):
         """The setup as the minimum-tier check will see it, without changing the setup."""
         if (
@@ -687,25 +776,23 @@ class Notifier:
             or "outcome_grade" in signal.evidence
         ):
             return signal
-        from .acceptance import outcome_grade
-
         return signal.model_copy(
-            update=dict(evidence=signal.evidence | dict(outcome_grade=outcome_grade(signal)))
+            update=dict(evidence=signal.evidence | dict(outcome_grade=self.outcome_grade_for(signal)))
         )
 
     def attach_proof(self, signal):
         """Record what this setup's rule has demonstrated; frozen with the alert."""
-        from .acceptance import forward_hypotheses, outcome_grade, rule_evidence
+        from .acceptance import forward_hypotheses, rule_evidence
 
         if "rule_evidence" not in signal.evidence:
             signal.evidence["rule_evidence"] = rule_evidence(signal)
-            signal.evidence["outcome_grade"] = outcome_grade(signal)
+            signal.evidence["outcome_grade"] = self.outcome_grade_for(signal)
             signal.evidence["forward_hypotheses"] = forward_hypotheses(signal, now_ms())
         return signal.evidence["rule_evidence"]
 
     @staticmethod
     def proof_field(signal):
-        rule, grade = signal.evidence.get("rule_evidence") or {}, signal.evidence.get("outcome_grade") or {}
+        rule = signal.evidence.get("rule_evidence") or {}
         if rule.get("verdict") in {None, "NOT_EVALUATED"}:
             record = "This rule has not been through the acceptance test."
         else:
@@ -714,11 +801,8 @@ class Notifier:
                 f"{state}: {100 * rule['hit_rate']:.1f}% reached +1R before -1R on {rule['n']:,} replayed "
                 f"setups; plan {rule['plan_net_r']:+.2f}R after costs"
             )
-        expected = grade.get("expected_r")
-        measured = f"Outcome grade {grade.get('grade', 'F')}" + (
-            f" (expected {expected:+.2f}R per trade)" if expected is not None else ""
-        )
-        return dict(name="Proven record of this rule", value=record + "\n" + measured, inline=False)
+        # The outcome grade is shown once, under the Setup Score headline.
+        return dict(name="Proven record of this rule", value=record, inline=False)
 
     def initial_card(self, signal, payload):
         """The rule's verdict and the configured ping, on the card that is actually posted."""
@@ -807,14 +891,10 @@ class Notifier:
                 # open arrives, because the hold is durable for this setup.
                 if not held:
                     self.store.put(hold, now_ms())
-                # A setup below the minimum grade would not have been sent outside the
-                # window either: the grade is the reason recorded. The hold is unchanged.
-                self.note_block(
-                    signal,
-                    "KILL_ZONE_QUIET"
-                    if self.meets_min_tier(self.graded(signal))
-                    else self.grade_block(signal),
-                )
+                # A setup below the minimum grade (or outcome grade) would not have been
+                # sent outside the window either: that is the reason recorded. The hold is
+                # unchanged.
+                self.note_block(signal, self.delivery_block(self.graded(signal)) or "KILL_ZONE_QUIET")
                 return "blocked:KILL_ZONE_QUIET"
 
         gate = getattr(self.settings, "acceptance_gate", "off")
@@ -824,11 +904,14 @@ class Notifier:
                 return "blocked:RULE_NOT_ACCEPTED"
         elif not update and getattr(self.settings, "grade_source", "setup_score") == "outcome":
             self.attach_proof(signal)
+        if not update and self.outcome_grade_required() and "outcome_grade" not in signal.evidence:
+            # Stored before the card is rendered, so the card shows the grade that decided.
+            signal.evidence["outcome_grade"] = self.compute_grade(signal)
 
-        if not update and not self.meets_min_tier(signal):
+        code = None if update else self.delivery_block(signal)
+        if code:
             # The grade decides delivery. Follow-ups for already delivered
             # setups are unaffected.
-            code = self.grade_block(signal)
             self.note_block(signal, code)
             return "blocked:" + code
 
@@ -1241,10 +1324,11 @@ class Notifier:
             blocked = await self.prepare_initial(signal)
             if blocked:
                 return blocked
-            if not self.meets_min_tier(signal):
-                # The fresh live score is below the minimum grade: hold it before it claims
-                # an identity or records a delivery attempt. The last-mile check stays below.
-                code = self.grade_block(signal)
+            code = self.delivery_block(signal)
+            if code:
+                # The fresh live score is below the minimum grade, or the outcome grade is
+                # below its minimum: hold it before it claims an identity or records a
+                # delivery attempt. The last-mile check stays below.
                 self.note_block(signal, code)
                 return "blocked:" + code
 
@@ -1461,10 +1545,10 @@ class Notifier:
                 blocked = self.initial_delivery_block(signal_id, initial_signal) if real_initial else None
                 if not blocked and payload_factory:
                     blocked = self.finalize_initial(initial_signal)
-                    if not blocked and not self.meets_min_tier(initial_signal):
-                        # The last-mile re-score can lower the grade; the minimum tier
-                        # applies to the card that would actually be sent.
-                        code = self.grade_block(initial_signal)
+                    code = None if blocked else self.delivery_block(initial_signal)
+                    if code:
+                        # The last-mile re-score can lower the grade; the minimum tier and
+                        # the outcome grade apply to the card that would actually be sent.
                         self.note_block(initial_signal, code)
                         blocked = "blocked:" + code
                     if not blocked:

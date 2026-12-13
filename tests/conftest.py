@@ -10,12 +10,14 @@ from bybit_flow.models import Candle, Instrument, Signal
 def settings(tmp_path):
     # Delivery plumbing tests use ungraded fixtures; the grade gate and its
     # default ("C") are covered in test_scorecard.py, the acceptance gate and
-    # outcome grade in test_acceptance.py.
+    # outcome grade in test_acceptance.py, the outcome grade minimum ("D") in
+    # test_min_outcome_grade.py.
     return Settings(
         _env_file=None,
         data_dir=tmp_path,
         rest_requests_per_second=10,
         min_alert_tier="F",
+        min_outcome_grade="F",
         acceptance_gate="off",
         alert_blocked_rules=[],
         kill_zone_quiet_minutes=0,
