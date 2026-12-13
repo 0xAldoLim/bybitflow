@@ -45,6 +45,58 @@ See [the full v2.2 definitions](V22_SETUP_QUALITY.md) for OFI, response,
 capacity quantiles, target selection, stop viability, confidence and limitations.
 Older setups retain their original score profile and lifecycle.
 
+### Cost ceiling
+
+A setup's estimated execution cost is measured against its risk: the current
+cost per unit divided by the distance from the executable price to the stop.
+When that fraction is above `FLOW_MAX_COST_RISK_FRACTION` (default `0.20`, so
+costs above 0.20R), the Setup Score is capped at 49.9, the top of grade D, one
+tier below C:
+
+```text
+SetupScore = min(SetupScore, 49.9)   when cost / risk > FLOW_MAX_COST_RISK_FRACTION
+```
+
+- The cap is defined against grade C, the default `FLOW_MIN_ALERT_TIER`. With a
+  different minimum grade the cap stays at 49.9: under a minimum of D or lower,
+  capped setups can still be delivered, graded D, and next to a delivered twin
+  of the same plan they are labelled a setup confirmation.
+- A cost exactly at the limit is not capped. A setup that already scores below
+  49.9 is unchanged. Evidence and Tradeability are reported as computed.
+- When the cost or the stop distance is unknown, no cap is applied and the
+  setup records the ceiling state as `UNKNOWN`.
+- `FLOW_MAX_COST_RISK_FRACTION=0` turns the ceiling off. Values from 0 to 1
+  are accepted.
+- A setup capped when it is confirmed keeps that grade and stays held, even if
+  its cost later falls. A setup confirmed within the limit is checked again at
+  the live check before delivery, and is held while its cost is above the
+  limit. An alert that has already been delivered keeps its grade; its
+  follow-up messages are unaffected.
+- It compares the Setup Score only. With `FLOW_GRADE_SOURCE=outcome` the
+  minimum grade is checked against the outcome grade, which the ceiling does
+  not change.
+
+A setup's `quality`, `raw_tier`, `v22.setup_score` and `v22.grade` are after
+the ceiling. Each scored setup also carries its own `cost_ceiling` evidence
+object (policy `setup-cost-ceiling-v1`) with the limit, the measured fraction,
+the state (`APPLIED`, `WITHIN_LIMIT`, `UNKNOWN` or `DISABLED`) and
+`score_before_ceiling`, the score before the cap. Forward-research records
+(policy variants, score ablations, path jobs and the stored score used in the
+score/outcome correlation) all use the score before the ceiling; when the cap
+applied, the records say so next to the variants. When the cap applies,
+the setup's limiting factors say so, and a setup held back only because of it
+is counted in the daily status as "cost too high for the stop distance".
+
+The ceiling limits cost drag. It is not evidence that any rule is profitable;
+see [the acceptance test](ACCEPTANCE.md) for each rule's current verdict. The
+reason for it is the replay finding that these entries are close to a coin
+flip at every stop width, so the expected loss of an alert is roughly its cost
+relative to its risk (see
+[the cost cap section of the acceptance test](ACCEPTANCE.md#a-cap-on-cost-relative-to-risk-rejected-but-it-shows-where-the-loss-is)).
+That section tested a different rule, a fixed minimum stop of 150 bps, and
+rejected it as a profitable rule. This ceiling has not been through
+`bybit-flow acceptance run`; it limits cost drag only.
+
 ## Historical v2 / v2.1 rubric
 
 Existing v2 `candidate-v20` plans use `bybitflow-v2-evidence-1`. The v2.1

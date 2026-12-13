@@ -18,6 +18,7 @@ EVIDENCE = (
     "impact_efficiency",
     "event_ofi",
     "edge_age",
+    "cost_ceiling",
     "edge_observations_v22",
     "entry_quality",
     "initial_executable_quote",

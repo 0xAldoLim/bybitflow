@@ -611,6 +611,26 @@ class Notifier:
         tier = tier if tier in TIERS else "F"
         return TIERS.index(tier) <= TIERS.index(minimum)
 
+    def grade_block(self, signal):
+        """The reason a setup below the minimum grade is held back.
+
+        COST_ABOVE_RISK_LIMIT when the Setup Score cost ceiling alone took the grade below
+        the minimum; otherwise BELOW_MIN_ALERT_TIER.
+        """
+        ceiling = signal.evidence.get("cost_ceiling") or {}
+        if (
+            ceiling.get("state") == "APPLIED"
+            and ceiling.get("score_lowered")
+            and not signal.gates
+            and getattr(self.settings, "grade_source", "setup_score") != "outcome"
+        ):
+            from .scoring import tier
+
+            uncapped = signal.model_copy(update=dict(raw_tier=tier(ceiling["score_before_ceiling"])))
+            if self.meets_min_tier(uncapped):
+                return "COST_ABOVE_RISK_LIMIT"
+        return "BELOW_MIN_ALERT_TIER"
+
     def graded(self, signal):
         """The setup as the minimum-tier check will see it, without changing the setup."""
         if (
@@ -742,7 +762,9 @@ class Notifier:
                 # window either: the grade is the reason recorded. The hold is unchanged.
                 self.note_block(
                     signal,
-                    "KILL_ZONE_QUIET" if self.meets_min_tier(self.graded(signal)) else "BELOW_MIN_ALERT_TIER",
+                    "KILL_ZONE_QUIET"
+                    if self.meets_min_tier(self.graded(signal))
+                    else self.grade_block(signal),
                 )
                 return "blocked:KILL_ZONE_QUIET"
 
@@ -757,8 +779,9 @@ class Notifier:
         if not update and not self.meets_min_tier(signal):
             # The grade decides delivery. Follow-ups for already delivered
             # setups are unaffected.
-            self.note_block(signal, "BELOW_MIN_ALERT_TIER")
-            return "blocked:BELOW_MIN_ALERT_TIER"
+            code = self.grade_block(signal)
+            self.note_block(signal, code)
+            return "blocked:" + code
 
         if signal.validation_status == "validated" and not self.settings.research_alerts:
             return await self.send_public(signal, update)
@@ -1169,6 +1192,12 @@ class Notifier:
             blocked = await self.prepare_initial(signal)
             if blocked:
                 return blocked
+            if not self.meets_min_tier(signal):
+                # The fresh live score is below the minimum grade: hold it before it claims
+                # an identity or records a delivery attempt. The last-mile check stays below.
+                code = self.grade_block(signal)
+                self.note_block(signal, code)
+                return "blocked:" + code
 
         from .identity import claim
         from .macro import state as macro_state
@@ -1386,8 +1415,9 @@ class Notifier:
                     if not blocked and not self.meets_min_tier(initial_signal):
                         # The last-mile re-score can lower the grade; the minimum tier
                         # applies to the card that would actually be sent.
-                        self.note_block(initial_signal, "BELOW_MIN_ALERT_TIER")
-                        blocked = "blocked:BELOW_MIN_ALERT_TIER"
+                        code = self.grade_block(initial_signal)
+                        self.note_block(initial_signal, code)
+                        blocked = "blocked:" + code
                     if not blocked:
                         payload = payload_factory()
                         # Persist the full observed snapshot before HTTP dispatch;

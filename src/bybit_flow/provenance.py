@@ -37,6 +37,7 @@ CONFIG_FIELDS = (
     "macro_refresh_minutes",
     "maintenance_margin_assumption",
     "market_source",
+    "max_cost_risk_fraction",
     "max_spread_bps",
     "max_storage_gb",
     "min_age_days",

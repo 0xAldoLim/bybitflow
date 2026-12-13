@@ -285,6 +285,7 @@ def enroll_control(store, signal, now, cfg, epoch):
     if store.db.execute("SELECT 1 FROM setup_path_jobs WHERE signal_id=?", (path_id,)).fetchone():
         return
     from .setup_research import register as register_path
+    from .setup_scoring import score_before_ceiling
 
     path_signal = deepcopy(signal)
     path_signal.id = path_id
@@ -307,7 +308,7 @@ def enroll_control(store, signal, now, cfg, epoch):
         regime=signal.regime,
         decision_ms=decision,
         structural_decision_ms=e.get("frozen_structure", {}).get("available_ms", e.get("trigger_bar_end")),
-        score=signal.quality,
+        score=score_before_ceiling(signal),  # Research rows use the score before the cost ceiling.
         flow_confirmed=False,
         flow_gates=sorted(signal.gates),
         entry=signal.entry,

@@ -9,22 +9,21 @@ WEIGHTS = {
 }
 
 
+TIER_CUTOFFS = (
+    (95, "SSS"),
+    (90, "SS"),
+    (85, "S"),
+    (75, "A"),
+    (65, "B"),
+    (50, "C"),
+    (35, "D"),
+    (20, "E"),
+    (0, "F"),
+)
+
+
 def tier(score):
-    return next(
-        name
-        for cutoff, name in (
-            (95, "SSS"),
-            (90, "SS"),
-            (85, "S"),
-            (75, "A"),
-            (65, "B"),
-            (50, "C"),
-            (35, "D"),
-            (20, "E"),
-            (0, "F"),
-        )
-        if score >= cutoff
-    )
+    return next(name for cutoff, name in TIER_CUTOFFS if score >= cutoff)
 
 
 def unit(value, scale=1):

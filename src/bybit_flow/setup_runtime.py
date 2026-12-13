@@ -161,6 +161,7 @@ class Runtime:
             "target_reachability",
             "stop_viability",
             "edge_age",
+            "cost_ceiling",
             "edge_observations_v22",
             "impact_efficiency",
             "v211_baseline_assessment",

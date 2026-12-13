@@ -125,7 +125,7 @@ def apply(signal, price, now, liquidity=None, minimum_rr=1.5, *, book=None, sett
     flow_confirmed = signal.evidence.get(
         "flow_confirmed", signal.evidence.get("confirmation", {}).get("passed", False)
     )
-    score(signal, flow_confirmed, now)
+    score(signal, flow_confirmed, now, cost_limit=settings.max_cost_risk_fraction if settings else 0.0)
     if signal.evidence["target_reachability"]["state"] == "LOW_REACHABILITY":
         signal.gates = sorted(set(signal.gates + ["TARGET_GEOMETRY_UNTRADEABLE"]))
     signal.gates = sorted(set(signal.gates + signal.evidence["stop_viability"]["reasons"]))
@@ -155,10 +155,11 @@ def apply(signal, price, now, liquidity=None, minimum_rr=1.5, *, book=None, sett
 
 def research_ablations(signal, now):
     """Fixed score/gate ablations on one frozen executable plan, never authorities."""
-    from .setup_scoring import TRADEABILITY_WEIGHTS, combine, engine
+    from .setup_scoring import TRADEABILITY_WEIGHTS, ceiling_note, combine, engine, score_before_ceiling
 
     full = signal.evidence["v22"]
-    variants = dict(v22_full=dict(score=signal.quality, gates=list(signal.gates)))
+    # Ablations are uncapped, so the full score they are compared with is too.
+    variants = dict(v22_full=dict(score=score_before_ceiling(signal), gates=list(signal.gates)))
     for name, component, ignored in (
         ("without_target_reachability", "target_reachability", {"TARGET_GEOMETRY_UNTRADEABLE"}),
         ("without_stop_viability", "stop_geometry", {"STOP_GEOMETRY_UNTRADEABLE"}),
@@ -183,6 +184,7 @@ def research_ablations(signal, now):
     variants["without_ofi"] = dict(
         score=combine(evidence, trial["score"], full["confidence_cap"]), gates=list(signal.gates)
     )
+    note = ceiling_note(signal)
     return envelope(
         signal,
         "fixed-component-ablations-v22",
@@ -190,6 +192,7 @@ def research_ablations(signal, now):
         variants=variants,
         scope="Score/gate ablations of the same frozen execution plan, not simulated alternative target construction",
         research_only=True,
+        **(dict(cost_ceiling=note) if note else {}),
     )
 
 

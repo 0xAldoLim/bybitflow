@@ -807,7 +807,7 @@ class ConfirmationEngine:
                         if tape.event_features:
                             size, rotation = tape.event_features.snapshot(start, end, now, healthy)
                             s.evidence.update(trade_size_state=size, event_rotation_state=rotation)
-                        score_v2(s, flow_ok, now)
+                        score_v2(s, flow_ok, now, cost_limit=runtime.settings.max_cost_risk_fraction)
                         rank_signal(runtime, s, now)
                     if s.evidence.get("confirmation_policy") == "v8-production-gating-v1":
                         from .v8_gating import apply_new_candidate

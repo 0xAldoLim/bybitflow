@@ -16,6 +16,7 @@ DAY = 86_400_000
 BLOCKS = "delivery_blocks_v1"
 REASONS = {
     "BELOW_MIN_ALERT_TIER": "below the minimum grade",
+    "COST_ABOVE_RISK_LIMIT": "cost too high for the stop distance (cost ceiling)",
     "RULE_BLOCKED": "rule blocked as wrong-sided",
     "KILL_ZONE_QUIET": "found in the quiet hour before a session open",
     "RULE_NOT_ACCEPTED": "rule not accepted",

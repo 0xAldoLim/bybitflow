@@ -88,6 +88,10 @@ class Settings(BaseSettings):
     # Which grade FLOW_MIN_ALERT_TIER compares: the designed Setup Score, or the
     # grade measured from outcomes of setups like this one (bybit-flow acceptance).
     grade_source: Literal["setup_score", "outcome"] = "setup_score"
+    # Cost ceiling on the Setup Score: a setup whose current execution cost is more than
+    # this fraction of its risk (distance to the stop) scores at most one tier below C.
+    # It limits cost drag; it is not evidence of a profitable rule. 0 turns it off.
+    max_cost_risk_fraction: float = Field(0.20, ge=0, le=1)
     # off: ignore the acceptance report. report: show each rule's proven record on
     # the alert. enforce: deliver only rules the acceptance test ACCEPTED.
     acceptance_gate: Literal["off", "report", "enforce"] = "report"

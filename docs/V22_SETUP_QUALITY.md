@@ -28,7 +28,14 @@ T = .30 FollowThrough + .30 TargetReachability + .20 StopGeometry + .20 Executio
 base = .55 E + .45 T
 raw = .75 base + .25 min(E, T)
 SetupScore = round(min(raw, EvidenceConfidenceCap), 1)
+SetupScore = min(SetupScore, 49.9)   when cost / risk > FLOW_MAX_COST_RISK_FRACTION
 ```
+
+The last line is the cost ceiling: when the estimated execution cost is more
+than the configured share of the distance to the stop (default 0.20), the
+score is capped one tier below C. The stored score and grade are after the
+ceiling; the `cost_ceiling` evidence object keeps the score before it, which
+forward research uses. See [scoring](SCORING.md#cost-ceiling).
 
 Components are 0–100. Unknown components have score `None`, earn no
 favorable credit, and retain an explicit possible-score upper bound. Fixed

@@ -1,5 +1,36 @@
 # Release notes
 
+## 2.12.0 — The Setup Score has a cost ceiling
+
+- **Cost relative to risk now limits the grade.** Trading cost entered the Setup Score
+  only through the execution component, where it could move the score by about three
+  points of 100, and the existing cost check compares cost with the reward to a target
+  that is usually several times the stop distance. A setup with a tight stop could
+  therefore pay a large share of its risk in costs and still grade well. A setup whose
+  live execution cost is more than `FLOW_MAX_COST_RISK_FRACTION` (default 0.20) of the
+  distance from the executable price to its stop is now capped one grade below C, so
+  with the default minimum grade it is not delivered. `0` turns the ceiling off.
+  `docs/SCORING.md` describes it.
+- **What it is and is not.** The replay finds entries close to a coin flip at every stop
+  width, so cost relative to risk is the expected loss of a setup; the ceiling limits
+  that drag. It is not a rule with an acceptance verdict and has not been through
+  `bybit-flow acceptance run`.
+- **Held setups say why.** A setup held only because of the ceiling is recorded as
+  `COST_ABOVE_RISK_LIMIT` in the daily status, separate from a low grade, and its
+  limiting factors lead with the cost line. Each scored setup carries a `cost_ceiling`
+  record with the limit, the measured fraction and the score before the ceiling.
+- **Nothing already delivered changes.** Delivered alerts keep their grade, card and
+  follow-up messages. A setup confirmed within the limit is checked again at delivery
+  and held while its cost is above the limit; one capped when it is confirmed stays
+  held.
+- **A held setup no longer writes on every pass.** A setup whose fresh score falls below
+  the minimum grade at delivery is held before it claims an alert identity or records a
+  delivery attempt, instead of repeating those writes every ten seconds until it
+  expires.
+- **Forward research is unchanged.** Research variants, ablations, path jobs and the
+  score used in the score and outcome comparison stay on the score before the ceiling,
+  with a note where the delivered grade was capped.
+
 ## 2.11.0 — Discovery no longer holds the event loop; tick dataset progress on the dashboard
 
 - **The discovery pass stopped stalling the event loop.** On a quiet machine the stall

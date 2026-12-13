@@ -39,11 +39,20 @@ def variants(signal, now, attempt=None):
     ``attempt`` is the frozen causal attempt record captured at creation.
     """
     from .impact_efficiency import assess
-    from .setup_scoring import EVIDENCE_WEIGHTS, TRADEABILITY_WEIGHTS, combine, engine, score
+    from .setup_scoring import (
+        EVIDENCE_WEIGHTS,
+        TRADEABILITY_WEIGHTS,
+        combine,
+        engine,
+        score,
+        score_before_ceiling,
+    )
 
     e, full = signal.evidence, signal.evidence["v22"]
     controls = deepcopy(full.get("research_ablations", {}).get("variants", {}))
-    result = {"v22_actual": dict(score=signal.quality, gates=list(signal.gates), target="execution_tp1")}
+    # Forward research stays on the score before the cost ceiling, like every control below.
+    actual = score_before_ceiling(signal)
+    result = {"v22_actual": dict(score=actual, gates=list(signal.gates), target="execution_tp1")}
     for key in ("without_target_reachability", "without_stop_viability", "without_ofi"):
         result[key] = controls.get(key, dict(status="NOT_COMPARABLE", reason="Missing frozen assessment"))
         result[key]["target"] = "execution_tp1"
@@ -90,7 +99,12 @@ def variants(signal, now, attempt=None):
         trial.tp1 = structural
         trial.risk = deepcopy(e.get("v211_structural_risk", signal.risk))
         trial.evidence["entry_quality"] = deepcopy(baseline["entry_quality"])
-        score(trial, bool(e.get("flow_confirmed", e.get("confirmation", {}).get("passed"))), now)
+        score(
+            trial,
+            bool(e.get("flow_confirmed", e.get("confirmation", {}).get("passed"))),
+            now,
+            cost_limit=0,  # Before the cost ceiling, like v22_actual.
+        )
         shared = list(baseline.get("gates") or [])
         if e.get("impact_efficiency", {}).get("contradicted"):
             shared.append("MECHANISM_CONTRADICTED")
@@ -113,7 +127,7 @@ def variants(signal, now, attempt=None):
     exact = (attempt or {}).get("attempt_ordinal_status") == "EXACT"
     if number(ordinal) and (ordinal >= 2 or exact):
         result["first_attempt_only"] = dict(
-            score=signal.quality,
+            score=actual,
             gates=sorted(set(signal.gates + (["NOT_FIRST_ATTEMPT"] if ordinal >= 2 else []))),
             target="execution_tp1",
             scope="Actual v2.2 plan; shadow rejection of repeated attempts at one frozen level",
@@ -168,6 +182,7 @@ def register(store, signal, now):
     full = e["v22"]
     from .forward_power import attempt as attempt_record
     from .forward_power import bucket
+    from .setup_scoring import ceiling_note, score_before_ceiling
 
     tried = attempt_record(store, signal.id) or {}
     sign = 1 if signal.direction == "LONG" else -1
@@ -191,7 +206,7 @@ def register(store, signal, now):
         regime=signal.regime,
         decision_ms=decision,
         feature_schema=signal.feature_schema_version,
-        score=signal.quality,
+        score=score_before_ceiling(signal),  # Same basis as the variants: before the cost ceiling.
         evidence_score=full.get("evidence_score"),
         tradeability_score=full.get("tradeability_score"),
         entry=signal.entry,
@@ -234,6 +249,10 @@ def register(store, signal, now):
             scope="Decision-time visible depth near mid; not depth at stop time",
         ),
     )
+    note = ceiling_note(signal)
+    if note:
+        # Beside the variants: their scores are before the ceiling, the delivered grade was capped.
+        payload["cost_ceiling"] = note
     store.db.execute(
         "INSERT OR IGNORE INTO policy_opportunities VALUES(?,?,?,?,?,?)",
         (ident, identity, signal.source, signal.symbol, decision, json.dumps(payload)),

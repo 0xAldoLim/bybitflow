@@ -21,6 +21,8 @@ def migrate(store):
 def register(store, signal, now, stage="decision"):
     if not enabled(signal) or signal.synthetic or not signal.evidence.get("v22"):
         return
+    from .setup_scoring import score_before_ceiling
+
     job_id = signal.id if stage == "decision" else signal.id + ":delivery"
     delivery = signal.evidence.get("delivery_execution_snapshot") or {}
     if stage == "delivery":
@@ -102,7 +104,7 @@ def register(store, signal, now, stage="decision"):
         mae_lower_bound_r=0.0,
         milestones={},
         policies=policies,
-        score=signal.quality,
+        score=score_before_ceiling(signal),  # Research rows use the score before the cost ceiling.
         original_gates=list(signal.gates),
         v211_baseline=deepcopy(e.get("v211_baseline_assessment")),
         ablations=deepcopy(e.get("v22", {}).get("research_ablations", {})),

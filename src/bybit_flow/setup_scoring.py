@@ -4,7 +4,7 @@ from copy import deepcopy
 from statistics import mean
 
 from .impact_efficiency import assess as impact
-from .scoring import tier
+from .scoring import TIER_CUTOFFS, tier
 from .setup_common import ASSUMPTION, causal, clamp, envelope, number, positive
 from .stop_viability import assess as stop_viability
 from .target_reachability import path, reachability
@@ -13,11 +13,54 @@ from .v2_evidence import location
 SCORE_PROFILE = "bybitflow-v22-setup-1"
 EVIDENCE_WEIGHTS = dict(location=30, structure=25, mechanism=30, context=15)
 TRADEABILITY_WEIGHTS = dict(follow_through=30, target_reachability=30, stop_geometry=20, execution=20)
+COST_CEILING_POLICY = "setup-cost-ceiling-v1"
+# Defined against tier C, the default minimum delivered grade, whatever FLOW_MIN_ALERT_TIER
+# is set to: the highest score one tier below C (scores are rounded to 0.1).
+COST_CEILING_TIER = "C"
+COST_CEILING_SCORE = round(dict((name, cutoff) for cutoff, name in TIER_CUTOFFS)[COST_CEILING_TIER] - 0.1, 1)
 
 
 def combine(evidence, tradeability, confidence):
     base = 0.55 * evidence + 0.45 * tradeability
     return round(clamp(min(0.75 * base + 0.25 * min(evidence, tradeability), confidence)), 1)
+
+
+def cost_risk_fraction(signal, q):
+    """Current execution cost per base unit over the distance from the executable price to the stop."""
+    cost = q.get("current_execution_cost_estimate", {}).get("cost_per_base")
+    price = q.get("executable_price")
+    distance = abs(price - signal.stop) if number(price) else None
+    return cost / distance if number(cost) and positive(distance) else None
+
+
+def cost_ceiling(signal, now, quality, fraction, limit):
+    """Cap the Setup Score one tier below C when costs exceed the configured share of risk.
+
+    Unknown cost or risk is not treated as adverse: the state says UNKNOWN and no cap applies.
+    """
+    limit = limit if positive(limit) else 0.0
+    if not limit:
+        state = "DISABLED"
+    elif not number(fraction):
+        state = "UNKNOWN"
+    elif fraction > limit:
+        state = "APPLIED"
+    else:
+        state = "WITHIN_LIMIT"
+    capped = min(quality, COST_CEILING_SCORE) if state == "APPLIED" else quality
+    return capped, envelope(
+        signal,
+        COST_CEILING_POLICY,
+        now,
+        state=state,
+        limit=limit,
+        cost_risk_fraction=fraction if number(fraction) else None,
+        score_before_ceiling=quality,
+        ceiling_score=COST_CEILING_SCORE,
+        ceiling_grade=tier(COST_CEILING_SCORE),
+        score_lowered=capped < quality,
+        scope="Limits cost drag relative to risk; not evidence that any rule is profitable",
+    )
 
 
 def engine(components, weights):
@@ -103,15 +146,41 @@ def structure(signal, now):
     )
 
 
+def score_before_ceiling(signal):
+    """The Setup Score before the cost ceiling. Forward research compares policies on this score.
+
+    Setups scored before the ceiling existed have no record and keep their stored score.
+    """
+    value = (signal.evidence.get("cost_ceiling") or {}).get("score_before_ceiling")
+    return value if number(value) else signal.quality
+
+
+def ceiling_note(signal):
+    """For research rows: the ceiling's state and limit when it capped the delivered grade.
+
+    None when the ceiling did not apply, so those rows keep their previous shape.
+    """
+    row = signal.evidence.get("cost_ceiling") or {}
+    if row.get("state") != "APPLIED":
+        return None
+    return dict(
+        policy=row.get("policy"),
+        state=row["state"],
+        limit=row.get("limit"),
+        cost_risk_fraction=row.get("cost_risk_fraction"),
+        score_before_ceiling=row.get("score_before_ceiling"),
+        delivered_score=signal.quality,
+        scope="Variant scores are before the cost ceiling; the delivered grade was capped",
+    )
+
+
 def execution(signal, now):
     q = signal.evidence.get("entry_quality") or {}
     if not causal(q, signal, now, 5000):
         return envelope(signal, "setup-execution-v22", now, state="UNKNOWN", score=None)
     rr = q.get("cost_adjusted_rr_now")
-    cost = q.get("current_execution_cost_estimate", {}).get("cost_per_base")
     price = q.get("executable_price")
-    distance = abs(price - signal.stop) if number(price) else None
-    fraction = cost / distance if number(cost) and positive(distance) else None
+    fraction = cost_risk_fraction(signal, q)
     spread = q.get("quote_provenance", {}).get("spread_bps")
     normal = signal.evidence.get("normal_spread", {}).get("median_bps")
     relative_spread = spread / normal if positive(normal) and number(spread) else None
@@ -186,7 +255,8 @@ def edge_age(signal, now):
     )
 
 
-def score(signal, flow_confirmed, now):
+def score(signal, flow_confirmed, now, cost_limit=0.0):
+    """``cost_limit`` is the configured maximum cost-to-risk fraction; 0 disables the ceiling."""
     e = signal.evidence
     q = e.get("entry_quality") or {}
     price = q.get("executable_price", signal.entry)
@@ -261,9 +331,20 @@ def score(signal, flow_confirmed, now):
     confidence = (
         min(100 * (process.get("flow_trust") or 0), 80 + 5 * sum(optional.values())) if required else 0
     )
-    quality = combine(evidence["score"], tradeability["score"], confidence)
+    quality, ceiling = cost_ceiling(
+        signal,
+        now,
+        combine(evidence["score"], tradeability["score"], confidence),
+        execute.get("cost_risk_fraction"),
+        cost_limit,
+    )
     strengths = []
     weaknesses = []
+    if ceiling["state"] == "APPLIED":
+        weaknesses.append(
+            f"Cost: {ceiling['cost_risk_fraction']:.2f}R of risk, above the {ceiling['limit']:.2f}R limit; "
+            f"graded {ceiling['ceiling_grade']} at most"
+        )
     for label, row in (
         ("Location", where),
         ("Structure", thesis),
@@ -298,6 +379,8 @@ def score(signal, flow_confirmed, now):
         coverage_complete=required,
     )
     e.update(target_reachability=target, stop_viability=stops, edge_age=edge_age(signal, now))
+    # Its own evidence object, so the published v2.2 assessment keeps its original shape.
+    e["cost_ceiling"] = ceiling
     signal.quality = quality
     signal.raw_tier = "F" if signal.gates else tier(quality)
     signal.final_tier = "REJECTED" if signal.gates else "RESEARCH"
