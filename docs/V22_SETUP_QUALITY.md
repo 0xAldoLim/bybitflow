@@ -260,6 +260,19 @@ hypothetical, not verified fills. Partial decision candles, same-candle ordering
 ambiguity and gaps cannot manufacture complete outcomes. Durable cursors allow
 research to resume after downtime.
 
+A research path ends at the last fully closed 1-minute bar that ends at or before
+its frozen deadline. Exits still open there close as `TIME_EXIT` at that bar's
+close (`EXPIRED` for the swing stop grid). If that bar is missing or unusable,
+the path ends incomplete with no price. A path whose market returns no new bar,
+or whose market cannot be fetched, is retried less often, up to once an hour.
+Labels finished under this rule carry `end_rule` =
+`last_full_bar_at_or_before_deadline`. Labels written before 2.15.1 have no
+`end_rule` and contain time exits only where the deadline fell exactly on a
+minute boundary, which is rare: other setups that ran out of time were never
+closed and stayed pending. Per-policy averages from those labels cover mostly
+paths that reached a stop, a target or edge decay, and are not comparable with
+averages that include time exits. Earlier labels are not rewritten.
+
 Fixed OFI/reachability/stop score-and-gate ablations refer to the same frozen
 execution plan, not invented alternative target paths. The v21.1 control uses
 the original structural objective. Workers share one original-venue candle

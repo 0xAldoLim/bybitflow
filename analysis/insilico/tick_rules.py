@@ -102,7 +102,17 @@ MIN_RUN_S = 2 * 3600
 
 class Store:
     def __init__(self, directory):
-        self.parts = [np.load(p) for p in sorted(glob.glob(os.path.join(directory, "part-*.npz")))]
+        from bybit_flow.tick_features import PartVerifier
+
+        # A part whose bytes differ from the hash the digest recorded stops the run
+        # (PartChecksumMismatch): results must not come from altered data. Parts written
+        # before hashes were recorded are read as before and listed in `unverified`.
+        verifier = PartVerifier(directory)
+        self.parts = []
+        for p in sorted(glob.glob(os.path.join(directory, "part-*.npz"))):
+            verifier.check(p)
+            self.parts.append(np.load(p))
+        self.unverified = sorted(verifier.unverified)
 
     def symbols(self):
         return sorted({k.split("|")[2] for p in self.parts for k in p.files if k.startswith(f"tr|{VENUE}|")})

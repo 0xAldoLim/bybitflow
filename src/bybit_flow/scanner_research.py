@@ -277,7 +277,7 @@ class ResearchScheduler:
                         sweep_power(runtime.store, now_ms())
                     except Exception:
                         runtime.store.db.health.increment("evidence_power_errors")
-                    from .setup_research import advance_mixed_batch
+                    from .setup_research import advance_mixed_batch, defer_mixed_batch
 
                     # Oldest due market across both research policies; neither
                     # queue may starve the other. This bounds research I/O only.
@@ -296,16 +296,27 @@ class ResearchScheduler:
                         api = (
                             runtime.api if source == runtime.exchange else VenueAPI(source, runtime.settings)
                         )
+                        jobs = [(ident, kind) for ident, _, kind in group]
                         try:
+                            # One bar before the cursor: a job saved at its last bar
+                            # needs that bar's close to finish; advance never re-applies it.
                             bars = await api.candles(
-                                symbol, "1", now_ms(), limit=300, start=min(cursor for _, cursor, _ in group)
-                            )
-                            await asyncio.to_thread(
-                                advance_mixed_batch,
-                                runtime.settings.data_dir,
-                                [(ident, kind) for ident, _, kind in group],
-                                bars,
+                                symbol,
+                                "1",
                                 now_ms(),
+                                limit=300,
+                                start=min(cursor for _, cursor, _ in group) - 60000,
+                            )
+                        except Exception:
+                            # One failing market must not stop the pass: its jobs back
+                            # off and other markets and the ingest step still run.
+                            runtime.store.db.health.increment("path_research_fetch_errors")
+                            await asyncio.to_thread(
+                                defer_mixed_batch, runtime.settings.data_dir, jobs, now_ms()
+                            )
+                        else:
+                            await asyncio.to_thread(
+                                advance_mixed_batch, runtime.settings.data_dir, jobs, bars, now_ms()
                             )
                         finally:
                             if api is not runtime.api:

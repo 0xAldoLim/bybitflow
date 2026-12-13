@@ -296,6 +296,86 @@ def finish_policy(p, row, reason, at, price):
         row["net_r_delayed_entry_risk"] = (gross_r * p["risk"] - p["cost_per_base"]) / p["delayed_entry_risk"]
 
 
+MINUTE = 60000
+# A job whose market response cannot move it waits twice as long each pass, up to an hour.
+IDLE_LIMIT, BACKOFF_CAP_MS = 6, 3600000
+
+
+def at_end(cursor, deadline):
+    """No further full 1m bar can end at or before the frozen deadline."""
+    return cursor + MINUTE > deadline
+
+
+def valid_bar(b):
+    return all(positive(v) for v in (b.open, b.high, b.low, b.close)) and (
+        b.low <= min(b.open, b.close) <= max(b.open, b.close) <= b.high
+    )
+
+
+def past_deadline(bars, deadline, now):
+    """The response holds a closed bar after the deadline, so nothing before it is still to come."""
+    return any(deadline < b.end <= now for b in bars)
+
+
+def close_at_final_bar(p, bars, cursor, close):
+    """Close open exits of a job saved at its final bar; True while that bar is not returned.
+
+    Jobs saved before the end-of-job rule sat at their final bar with open exits. Its
+    stop/target logic ran when the cursor passed it, so only its close is used here.
+    An unusable bar is a coverage gap: the exits stay open and no price is invented.
+    A response that continues past the deadline without it is the same gap (see advance).
+    """
+    last = next((b for b in bars if b.end == cursor and b.interval == MINUTE), None)
+    if last is None:
+        return True
+    if valid_bar(last):
+        for row in p["policies"].values():
+            if row["outcome"] is None:
+                close(row, last)
+    else:
+        p["coverage_complete"] = False
+    return False
+
+
+END_RULE = "last_full_bar_at_or_before_deadline"
+
+
+def backoff(p, now):
+    p["idle_passes"] = min(p.get("idle_passes", 0) + 1, IDLE_LIMIT)
+    return now + min(MINUTE << p["idle_passes"], BACKOFF_CAP_MS)
+
+
+def retry_at(p, progressed, cursor, bars, now):
+    """Next due time; repeated passes that return no new bar back off up to a cap."""
+    if progressed:
+        p.pop("idle_passes", None)
+    elif cursor + MINUTE <= now and (not bars or max(b.end for b in bars) > cursor):
+        # A closed bar is due and the response reached past the cursor, yet nothing moved.
+        return backoff(p, now)
+    return now + min(MINUTE << p.get("idle_passes", 0), BACKOFF_CAP_MS)
+
+
+def defer_mixed_batch(root, identifiers, now):
+    """Back off jobs whose market could not be fetched. Never writes a label."""
+    from .storage import Store
+
+    store = Store(root)
+    try:
+        with store.db:
+            for ident, kind in identifiers:
+                table = "setup_path_jobs" if kind == "v22" else "swing_path_jobs"
+                row = store.db.execute(f"SELECT payload FROM {table} WHERE signal_id=?", (ident,)).fetchone()
+                if row:
+                    p = json.loads(row[0])
+                    due = backoff(p, now)
+                    store.db.execute(
+                        f"UPDATE {table} SET next_ms=?,payload=? WHERE signal_id=?",
+                        (due, json.dumps(p), ident),
+                    )
+    finally:
+        store.close()
+
+
 def advance(store, ident, bars, now):
     row = store.db.execute(
         "SELECT cursor_ms,deadline_ms,payload FROM setup_path_jobs WHERE signal_id=?", (ident,)
@@ -305,16 +385,23 @@ def advance(store, ident, bars, now):
     cursor, deadline, raw = row
     p = json.loads(raw)
     sign = 1 if p["direction"] == "LONG" else -1
+    start, waiting = cursor, False
+    if (
+        at_end(cursor, deadline)
+        and p["entered_ms"] is not None
+        and p["entered_ms"] < cursor
+        and any(r["outcome"] is None for r in p["policies"].values())
+    ):
+        waiting = close_at_final_bar(
+            p, bars, cursor, lambda row, b: finish_policy(p, row, "TIME_EXIT", b.end, b.close)
+        )
     for b in sorted(bars, key=lambda b: b.start):
         if b.end <= cursor or b.end > min(now, deadline):
             continue
         if b.start != cursor or b.interval != 60000:
             p["coverage_complete"] = False
         cursor = b.end
-        if (
-            not all(positive(v) for v in (b.open, b.high, b.low, b.close))
-            or not b.low <= min(b.open, b.close) <= max(b.open, b.close) <= b.high
-        ):
+        if not valid_bar(b):
             p["coverage_complete"] = False
             continue
         if p.get("entry_rule") == "delayed_open" and p["entered_ms"] is None:
@@ -382,7 +469,8 @@ def advance(store, ident, bars, now):
             elif key == "time_decay" and b.end >= p["decay_after_ms"] and p["mfe_lower_bound_r"] < 0.25:
                 finish_policy(p, policy, "EDGE_DECAY", b.end, b.close)
                 p.setdefault("edge_decay_ms", b.end)
-            elif b.end >= deadline:
+            elif at_end(b.end, deadline):
+                # Frozen deadline; final fully closed 1m bar at or before it.
                 finish_policy(p, policy, "TIME_EXIT", b.end, b.close)
         if all(r["outcome"] is not None for r in p["policies"].values()):
             break
@@ -390,11 +478,17 @@ def advance(store, ident, bars, now):
         p["entered_ms"] is None
         and cursor >= p["entry_deadline_ms"]
         or all(r["outcome"] is not None for r in p["policies"].values())
-        or cursor >= deadline
+        or at_end(cursor, deadline)
+        and not waiting
         or bool(p.get("pre_entry"))
     )
+    if not done and past_deadline(bars, deadline, now):
+        # History continues past the deadline without the remaining bars before it.
+        p["coverage_complete"] = False
+        done = True
     with store.db:
         if done:
+            p.pop("idle_passes", None)
             for milestone in (0.5, 1.0):
                 reached = p["milestones"].get(str(milestone))
                 p[f"stop_before_{milestone:g}r"] = (
@@ -420,6 +514,8 @@ def advance(store, ident, bars, now):
                 )
             p.update(
                 available_ms=now,
+                # Additive provenance: earlier labels lack it and had no time exit off the minute grid.
+                end_rule=END_RULE,
                 complete=p["coverage_complete"]
                 and p["entered_ms"] is not None
                 and all(r["complete"] for r in p["policies"].values()),
@@ -446,9 +542,10 @@ def advance(store, ident, bars, now):
             )
             store.db.execute("DELETE FROM setup_path_jobs WHERE signal_id=?", (ident,))
         else:
+            due = retry_at(p, cursor != start, cursor, bars, now)
             store.db.execute(
                 "UPDATE setup_path_jobs SET next_ms=?,cursor_ms=?,payload=? WHERE signal_id=?",
-                (now + 60000, cursor, json.dumps(p), ident),
+                (due, cursor, json.dumps(p), ident),
             )
     return p
 

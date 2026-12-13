@@ -227,10 +227,19 @@ function tickDataset(t) {
   const failed = p.state === "ERROR" ? ` · last measurement failed (${escape(p.error_type)})${measured("symbol_hours") ? "; showing the previous figures" : ""}` : "";
   const unreadable = Number(p.unreadable_parts) > 0 ? ` · ${number(p.unreadable_parts, 0)} unreadable ${Number(p.unreadable_parts) === 1 ? "part" : "parts"} not counted` : "";
   const digest = d.state ? `Digest ${escape(d.state.replaceAll("_", " ").toLowerCase())} · last ran ${escape(ago(d.at_ms, t.at_ms))}` : "Digest not run yet";
+  const whole = (v) => v != null && Number.isFinite(Number(v)) ? Number(v) : null;
+  const checks = [
+    whole(d.verified_total) == null ? "" : `${number(d.verified_total, 0)} recorded segments matched their hash`,
+    whole(d.unverified_total) ? `${number(d.unverified_total, 0)} had no hash (recorded before hashes; unverified)` : "",
+    whole(d.checksum_mismatch_total) ? `<span class="red">${number(d.checksum_mismatch_total, 0)} failed the checksum and were left as gaps</span>` : "",
+    whole(p.parts_checksum_mismatch) ? `<span class="red">${number(p.parts_checksum_mismatch, 0)} dataset ${Number(p.parts_checksum_mismatch) === 1 ? "part" : "parts"} failed the recorded hash</span>` : "",
+    whole(p.parts_unverified) ? `${number(p.parts_unverified, 0)} dataset parts have no recorded hash (unverified)` : "",
+  ].filter(Boolean);
   return panel("Tick dataset",
     bar("Symbol-hours of continuous recording", "symbol_hours", t.targets.symbol_hours, 1) +
     bar("UTC days with at least one symbol-hour", "days", t.targets.days, 0) +
     `<p class="muted">${digest}${measured("symbol_hours") ? ` · measured ${escape(ago(p.at_ms, t.at_ms))}` : ""}${partial}${unreadable}${failed}</p>` +
+    (checks.length ? `<p class="muted">Integrity: ${checks.join(" · ")}.</p>` : "") +
     `<p class="muted">The tick rules are re-run once, unchanged, when both are met${p.rerun_point_reached ? ": the fixed re-run point is reached" : ""}.</p>`,
     caption);
 }

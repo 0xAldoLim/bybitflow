@@ -46,22 +46,55 @@ def summary(root, now):
         at_ms=now,
         windows={days: read_only(root, now - days * DAY) for days in WINDOWS},
         ticks=tick_progress(root),
+        tick_digest=tick_digest_status(root),
     )
+
+
+def stored(root, key):
+    """One value the maintenance process stored, or None; never raises."""
+    try:
+        db = sqlite3.connect((Path(root) / "research.sqlite").resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            row = db.execute("SELECT payload FROM kv WHERE key=?", (key,)).fetchone()
+        finally:
+            db.close()
+        return json.loads(row[0]) if row else None
+    except Exception:
+        return None
 
 
 def tick_progress(root):
     """The maintenance process's stored tick dataset progress, or None; never raises."""
     from .capacity import TICK_PROGRESS_KEY
 
-    try:
-        db = sqlite3.connect((Path(root) / "research.sqlite").resolve().as_uri() + "?mode=ro", uri=True)
-        try:
-            row = db.execute("SELECT payload FROM kv WHERE key=?", (TICK_PROGRESS_KEY,)).fetchone()
-        finally:
-            db.close()
-        return json.loads(row[0]) if row else None
-    except Exception:
-        return None
+    return stored(root, TICK_PROGRESS_KEY)
+
+
+def tick_digest_status(root):
+    """The maintenance process's stored tick digest status, or None; never raises."""
+    from .capacity import TICK_DIGEST_KEY
+
+    return stored(root, TICK_DIGEST_KEY)
+
+
+def count(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
+def integrity_line(digest, progress):
+    """Recorded data that failed its hash, or None when nothing did or nothing is known."""
+    segments = count((digest or {}).get("checksum_mismatch_total") if isinstance(digest, dict) else None)
+    parts = count((progress or {}).get("parts_checksum_mismatch") if isinstance(progress, dict) else None)
+    found = []
+    if segments:
+        found.append(
+            "1 recorded segment failed the checksum and was left as a gap"
+            if segments == 1
+            else f"{segments:,} recorded segments failed the checksum and were left as gaps"
+        )
+    if parts:
+        found.append(f"{parts:,} dataset {'part' if parts == 1 else 'parts'} failed the recorded hash")
+    return "Tick data integrity: " + "; ".join(found) + "." if found else None
 
 
 def tick_line(progress):
@@ -181,6 +214,9 @@ def embed(report):
     ticks = tick_line(report.get("ticks"))
     if ticks:
         lines += ["", ticks]
+    integrity = integrity_line(report.get("tick_digest"), report.get("ticks"))
+    if integrity:
+        lines += [integrity] if ticks else ["", integrity]
     return dict(
         allowed_mentions=dict(parse=[]),
         embeds=[

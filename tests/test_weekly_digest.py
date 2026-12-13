@@ -243,3 +243,33 @@ def test_acceptance_line_reads_the_report():
     assert line(dict(available=False, accepted=[])).startswith("Acceptance report unavailable")
     assert line(dict(available=True, accepted=[])).startswith("No rule is accepted")
     assert "SWING|x|as_published" in line(dict(available=True, accepted=["SWING|x|as_published"]))
+
+
+def test_integrity_line_only_reports_failures():
+    line = weekly_digest.integrity_line
+    assert line(None, None) is None
+    assert line({}, {}) is None
+    assert line(dict(checksum_mismatch_total=0, unverified_total=40), dict(parts_checksum_mismatch=0)) is None
+    assert line(dict(checksum_mismatch_total=True), dict(parts_checksum_mismatch="3")) is None
+    assert line(dict(checksum_mismatch_total=1), None) == (
+        "Tick data integrity: 1 recorded segment failed the checksum and was left as a gap."
+    )
+    assert line(dict(checksum_mismatch_total=1200), dict(parts_checksum_mismatch=2)) == (
+        "Tick data integrity: 1,200 recorded segments failed the checksum and were left as gaps; "
+        "2 dataset parts failed the recorded hash."
+    )
+
+
+def test_digest_embed_carries_the_integrity_line_only_when_something_failed():
+    card = dict(
+        all=dict(
+            delivered=0, entered=0, target=0, stop=0, expired=0, invalidated=0, open=0, net_r_estimated=0
+        ),
+        by_family={},
+        acceptance=dict(available=True, accepted=[]),
+    )
+    report = dict(windows={7: card, 30: card}, ticks=None, tick_digest=dict(checksum_mismatch_total=3))
+    text = weekly_digest.embed(report)["embeds"][0]["description"]
+    assert "Tick data integrity: 3 recorded segments failed the checksum and were left as gaps." in text
+    clean = weekly_digest.embed(report | dict(tick_digest=dict(checksum_mismatch_total=0)))
+    assert "integrity" not in clean["embeds"][0]["description"].lower()

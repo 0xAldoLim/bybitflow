@@ -61,6 +61,14 @@ async function view(ticks) {
  assert.match(met,/the fixed re-run point is reached/);
  assert.match(met,/last ran 180 min ago|last ran 3 h ago/);
  assert.doesNotMatch(met.toLowerCase(),/validated|sufficient/);
+ assert.doesNotMatch(met,/Integrity:/);  // nothing reported, nothing claimed
+ const checked=await view({targets,progress:{state:"MEASURED",symbol_hours:900,days:8,parts_unverified:50,at_ms:10_000_000},digest:{state:"DIGESTED",at_ms:10_000_000,verified_total:1200,unverified_total:34,checksum_mismatch_total:0},at_ms:10_000_000});
+ assert.match(checked,/Integrity: 1,200 recorded segments matched their hash · 34 had no hash \(recorded before hashes; unverified\) · 50 dataset parts have no recorded hash \(unverified\)\./);
+ assert.doesNotMatch(checked,/failed/);
+ const broken=await view({targets,progress:{state:"MEASURED",symbol_hours:900,days:8,parts_checksum_mismatch:1,at_ms:10_000_000},digest:{state:"DIGESTED",at_ms:10_000_000,verified_total:0,checksum_mismatch_total:2},at_ms:10_000_000});
+ assert.match(broken,/0 recorded segments matched their hash/);
+ assert.match(broken,/<span class="red">2 failed the checksum and were left as gaps<\/span>/);
+ assert.match(broken,/<span class="red">1 dataset part failed the recorded hash<\/span>/);
  const offline=await view(new Error("report offline"));
  assert.match(offline,/Progress temporarily unavailable/);
  console.log("Tick dataset panel: missing, failed, partial, met and unavailable states render truthfully.");

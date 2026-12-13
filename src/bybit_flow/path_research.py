@@ -129,7 +129,22 @@ def classify_path(p):
     return "UNRESOLVED_THESIS_VS_STOP"
 
 
+def settle(p, policy, b, sign, crossed, tp1):
+    outcome = "STOP" if crossed else "TARGET" if tp1 else "EXPIRED"
+    price = policy["stop"] if crossed else p["tp1"] if tp1 else b.close
+    policy.update(
+        outcome=outcome,
+        exit_ms=b.end,
+        ambiguous=bool(crossed and tp1) or b.end == p["entered_ms"],
+        net_r=(sign * (price - p["entry"]) - p["cost_per_base"]) / policy["risk"]
+        if p["cost_per_base"] is not None
+        else None,
+    )
+
+
 def advance(store, ident, bars, now):
+    from .setup_research import END_RULE, at_end, close_at_final_bar, past_deadline, retry_at
+
     row = store.db.execute(
         "SELECT cursor_ms,deadline_ms,payload FROM swing_path_jobs WHERE signal_id=?", (ident,)
     ).fetchone()
@@ -138,6 +153,16 @@ def advance(store, ident, bars, now):
     cursor, deadline, raw = row
     p = json.loads(raw)
     sign = 1 if p["direction"] == "LONG" else -1
+    start, waiting = cursor, False
+    if (
+        at_end(cursor, deadline)
+        and p["entered_ms"] is not None
+        and any(x["outcome"] is None for x in p["policies"].values())
+    ):
+        # Policies run on the entry bar too, so any entered job may hold open policies here.
+        waiting = close_at_final_bar(
+            p, bars, cursor, lambda policy, b: settle(p, policy, b, sign, False, False)
+        )
     for b in sorted(bars, key=lambda b: b.start):
         if b.end <= cursor or b.end > min(now, deadline):
             continue
@@ -189,19 +214,17 @@ def advance(store, ident, bars, now):
             if policy["outcome"] is not None:
                 continue
             crossed = sign * (adverse - policy["stop"]) <= 0
-            if crossed or tp1 or b.end >= p["primary_deadline"]:
-                outcome = "STOP" if crossed else "TARGET" if tp1 else "EXPIRED"
-                price = policy["stop"] if crossed else p["tp1"] if tp1 else b.close
-                policy.update(
-                    outcome=outcome,
-                    exit_ms=b.end,
-                    ambiguous=bool(crossed and tp1) or b.end == p["entered_ms"],
-                    net_r=(sign * (price - p["entry"]) - p["cost_per_base"]) / policy["risk"]
-                    if p["cost_per_base"] is not None
-                    else None,
-                )
+            # The job deadline never precedes the primary one; its last full bar expires what is open.
+            if crossed or tp1 or b.end >= p["primary_deadline"] or at_end(b.end, deadline):
+                settle(p, policy, b, sign, crossed, tp1)
+    done = at_end(cursor, deadline) and not waiting
+    if not done and past_deadline(bars, deadline, now):
+        # History continues past the deadline without the remaining bars before it.
+        p["coverage_complete"] = False
+        done = True
     with store.db:
-        if cursor >= deadline:
+        if done:
+            p.pop("idle_passes", None)
             complete = (
                 p["coverage_complete"]
                 and not p["ambiguous"]
@@ -211,6 +234,7 @@ def advance(store, ident, bars, now):
             p.update(
                 complete=complete,
                 available_ms=now,
+                end_rule=END_RULE,  # Additive provenance; earlier labels lack it.
                 method="closed 1m OHLC bounds; stop first; no account fills; 4H close through decision structure is a failure proxy, not a validated thesis label",
             )
             p["classification"] = classify_path(p)
@@ -222,9 +246,10 @@ def advance(store, ident, bars, now):
             )
             store.db.execute("DELETE FROM swing_path_jobs WHERE signal_id=?", (ident,))
         else:
+            due = retry_at(p, cursor != start, cursor, bars, now)
             store.db.execute(
                 "UPDATE swing_path_jobs SET next_ms=?,cursor_ms=?,payload=? WHERE signal_id=?",
-                (now + 60000, cursor, json.dumps(p), ident),
+                (due, cursor, json.dumps(p), ident),
             )
     return p
 

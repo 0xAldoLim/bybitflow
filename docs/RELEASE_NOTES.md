@@ -1,5 +1,24 @@
 # Release notes
 
+## 2.15.1 — Exit research closes paths that ran out of time
+
+- **Paths end at the last full 1-minute bar before their deadline.** A forward exit-research
+  job closed at its deadline only when the deadline fell exactly on a minute boundary, so a
+  setup that ran out of time stayed pending indefinitely and was fetched again every
+  minute, delaying newer research. Exits still open at the last full bar now close as time
+  exits (expired, for the swing stop grid), at that bar's close. A path whose final bars
+  are missing ends as incomplete, without a price. Completed labels are not rewritten.
+- **Earlier labels are a different population.** Labels written before this release hold a
+  time exit only where the deadline happened to fall on a minute boundary, which is rare.
+  Their per-policy averages cover paths that reached a stop, a target or edge decay and are
+  not comparable with later ones. Labels closed under the new rule carry `end_rule`.
+- **A job that cannot advance backs off,** up to an hour between attempts, and a market
+  whose candles cannot be fetched no longer stops research on other markets in that pass.
+- **Tick data integrity is reported.** The weekly digest states recorded segments and
+  dataset parts that failed their hash, only when there are any. The dashboard tick panel
+  shows matched, unverified and failed counts. The tick rule analysis stops on a dataset
+  part that fails its recorded hash.
+
 ## 2.15.0 — A reminder before the time exit; recorded files are checked before use
 
 - **TIME EXIT SOON.** A delivered setup that has reached its entry zone gets one follow-up
