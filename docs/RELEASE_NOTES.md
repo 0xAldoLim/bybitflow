@@ -1,5 +1,14 @@
 # Release notes
 
+## 2.14.2 — The weekly digest reports results by outcome grade
+
+- **Delivered results by outcome grade.** The weekly digest adds a line for the last 30
+  days: for each outcome grade stored on an alert when it was sent, how many were
+  delivered and their average estimated net R. A better grade is meant to show a better
+  average, so the line lets a reader see whether that order holds on delivered alerts.
+  It reports the stored grades and results only; nothing is recomputed, and small counts
+  can break the order. The line is left out when no alert in the window stored a grade.
+
 ## 2.14.1 — A missing outcome model reads as missing; horizons listed in the example settings
 
 - **A missing outcome model or acceptance report is reported as missing.** The loader

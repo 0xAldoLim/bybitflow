@@ -138,6 +138,26 @@ def window_lines(days, card):
     return lines
 
 
+def outcome_grade_lines(days, card):
+    """Delivered results by the outcome grade each alert stored when it was sent.
+
+    A better grade is meant to show a better average. The line only reports what
+    happened, so the reader can see whether that order holds; nothing is recomputed.
+    """
+    grades = card.get("by_outcome_grade") or {}
+    parts = []
+    for grade, row in grades.items():
+        count = row["net_r_estimated"]
+        result = f"{r(row['net_r_estimate_average'])} average over {count}" if count else "no estimate"
+        parts.append(f"{grade}: {row['delivered']} delivered, {result}")
+    if not parts:
+        return []
+    return [
+        f"By outcome grade, last {days} days: " + " · ".join(parts) + ".",
+        "A better grade should show a better average; small counts can break the order.",
+    ]
+
+
 def acceptance_line(acceptance):
     if not acceptance.get("available"):
         return "Acceptance report unavailable: no rule can be described as accepted."
@@ -154,6 +174,9 @@ def embed(report):
     lines = []
     for days in WINDOWS:
         lines += window_lines(days, report["windows"][days]) + [""]
+    graded = outcome_grade_lines(WINDOWS[-1], report["windows"][WINDOWS[-1]])
+    if graded:
+        lines += graded + [""]
     lines.append(acceptance_line(report["windows"][WINDOWS[-1]]["acceptance"]))
     ticks = tick_line(report.get("ticks"))
     if ticks:

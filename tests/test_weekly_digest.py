@@ -193,6 +193,51 @@ async def test_digest_content_counts_delivered_alerts_in_each_window(settings, m
         assert word not in text.lower()
 
 
+async def test_digest_reports_delivered_results_by_stored_outcome_grade(settings, monkeypatch):
+    from bybit_flow import acceptance
+
+    monkeypatch.setattr(acceptance, "_load", lambda path: REPORT)
+    store = Store(settings.data_dir)
+    now = MONDAY + 7 * HOUR
+    day = 24 * HOUR
+    grade = lambda letter: dict(outcome_grade=dict(grade=letter))  # noqa: E731
+    delivered(
+        store, "d1", now - 2 * day, "liquidity_sweep", "RESOLVED", "PLANNED_TARGET_CROSSED", **grade("D")
+    )
+    delivered(
+        store, "d2", now - 9 * day, "liquidity_sweep", "INVALIDATED", "PLANNED_STOP_CROSSED", **grade("D")
+    )
+    delivered(
+        store, "f1", now - 3 * day, "liquidity_sweep", "INVALIDATED", "PLANNED_STOP_CROSSED", **grade("F")
+    )
+    delivered(
+        store, "e1", now - 4 * day, "liquidity_sweep", "EXPIRED", "deadline", entered=False, **grade("E")
+    )
+    delivered(store, "none", now - 5 * day, "liquidity_sweep", "RESOLVED", "PLANNED_TARGET_CROSSED")
+    delivered(
+        store, "old", now - 40 * day, "liquidity_sweep", "RESOLVED", "PLANNED_TARGET_CROSSED", **grade("D")
+    )
+    sent = []
+    assert await weekly_digest.send(Notifier(configured(settings), store, transport(sent)), now) == "sent"
+    text = sent[0][1]["embeds"][0]["description"]
+    assert (
+        "By outcome grade, last 30 days: D: 2 delivered, +0.80R average over 2 · "
+        "E: 1 delivered, no estimate · F: 1 delivered, -1.20R average over 1." in text
+    )
+    assert "A better grade should show a better average; small counts can break the order." in text
+    assert text.index("By outcome grade") > text.index("**Last 30 days:**")
+    assert text.index("By outcome grade") < text.index("No rule is accepted")
+
+
+def test_no_outcome_grade_line_when_no_alert_stored_a_grade():
+    row = dict(delivered=1, net_r_estimated=1, net_r_estimate_average=0.5)
+    assert weekly_digest.outcome_grade_lines(30, dict(by_outcome_grade={})) == []
+    assert weekly_digest.outcome_grade_lines(30, {}) == []
+    assert weekly_digest.outcome_grade_lines(30, dict(by_outcome_grade=dict(D=row)))[0] == (
+        "By outcome grade, last 30 days: D: 1 delivered, +0.50R average over 1."
+    )
+
+
 def test_acceptance_line_reads_the_report():
     line = weekly_digest.acceptance_line
     assert line(dict(available=False, accepted=[])).startswith("Acceptance report unavailable")
